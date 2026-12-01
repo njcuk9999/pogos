@@ -1772,7 +1772,21 @@ P.run.init = function () {
     GUI.onTab('run', function () {
         if (P.run.yaml() && !P.run.loading) { P.run.loadInfo(); }
     });
+    P.run.setBatchOnly(GUI.recall('run-batch-only', false), false);
     P.run.setReady(false, 'choose a yaml first');
+};
+
+P.run.batchOnly = function () {
+    return !!P.$('run-batch-only').checked;
+};
+
+P.run.setBatchOnly = function (on, remember) {
+    on = !!on;
+    ['run-batch-only', 'runs-batch-only'].forEach(function (id) {
+        var box = P.$(id);
+        if (box) { box.checked = on; }
+    });
+    if (remember !== false) { GUI.store('run-batch-only', on); }
 };
 
 P.run.setReady = function (ready, note) {
@@ -1985,8 +1999,12 @@ P.run.runLocal = function () {
     if (!P.run.yaml()) { GUI.toast('Choose a yaml first', 'bad'); return; }
     if (P.run.loading) { GUI.toast('Still checking the yaml', 'bad'); return; }
     P.run.checkFiles().then(function (ok) {
-        if (ok) { GUI.startJob('api/pogos/run', P.run.form(),
-                               GUI.consoles.run); }
+        if (!ok) { return; }
+        if (P.run.batchOnly()) {
+            P.run.doBatch(P.run.batchForm({submit: true}));
+            return;
+        }
+        GUI.startJob('api/pogos/run', P.run.form(), GUI.consoles.run);
     });
 };
 
@@ -2015,8 +2033,8 @@ P.run.batch = function () {
     P.run.checkFiles().then(function (ok) { if (ok) { P.run.doBatch(); } });
 };
 
-P.run.doBatch = function () {
-    GUI.post('api/pogos/batch', P.run.batchForm()).then(function (res) {
+P.run.doBatch = function (form) {
+    GUI.post('api/pogos/batch', form || P.run.batchForm()).then(function (res) {
         var box = P.$('batch-result');
         box.style.display = '';
         box.className = 'notice ' + (res.success ? 'ok' : 'bad');
@@ -2199,6 +2217,40 @@ P.act.pickDiff = function (side) {
                                             } });
 };
 
+P.act.resetGui = function () {
+    // wipe everything the gui made (projects / downloads / yamls kept)
+    GUI.confirmTyped({
+        title: 'Reset POGOS gui',
+        html: 'Delete <code>' + GUI.esc(P.path + '/pogos_gui') + '</code> ' +
+            '(logs, run records, streamed plots, batch scripts, yaml ' +
+            'backups, process registry), clear the activity logs and the ' +
+            'settings this browser remembers?<br><b>Kept:</b> project ' +
+            'data, downloaded source data, yaml files and the POGOS path.',
+        word: 'RESET', label: 'Reset gui'
+    }).then(function (ok) {
+        if (!ok) { return; }
+        GUI.post('api/pogos/gui_reset', {confirm: 'RESET'})
+            .then(function (res) {
+                if (!res.success) {
+                    GUI.toast(res.message, 'bad');
+                    return;
+                }
+                // forget this browser's settings (except the POGOS path)
+                try {
+                    var prefix = GUI.config.storagePrefix + '-';
+                    Object.keys(localStorage).forEach(function (key) {
+                        if (key.indexOf(prefix) === 0 &&
+                            key !== prefix + 'path') {
+                            localStorage.removeItem(key);
+                        }
+                    });
+                } catch (err) { /* storage disabled */ }
+                GUI.toast(res.message, 'ok');
+                setTimeout(function () { location.reload(); }, 800);
+            }).catch(GUI.fail);
+    });
+};
+
 P.act.diffFiles = function () {
     var left = P.$('diff-left').value.trim();
     var right = P.$('diff-right').value.trim();
@@ -2223,6 +2275,7 @@ P.act.runsAction = function (kind) {
     }[kind];
     var dry = P.$(spec.dry).checked;
     var form = {dry_run: dry};
+    if (kind === 'retry') { form.batch_only = P.run.batchOnly(); }
     if (kind === 'reset') {
         form.state = P.$('runs-reset-state').value;
         spec.html = 'Remove the <b>' + GUI.esc(form.state === 'all' ?
@@ -2324,16 +2377,162 @@ P.act.reset = function () {
 };
 
 /* ==========================================================================
-   Actions: Developer (pogos_run_demos - set up and run every demo)
+   Actions > Run all demos page (pogos_run_demos - set up and run every
+   demo)
    ========================================================================== */
-P.dev = {tasks: null};
+P.dev = {tasks: null, res: null, seq: 0, timer: null, levels: null};
+
+P.dev.open = function () {
+    // the Run all demos page (inside the Actions tab)
+    P.$('act-main').style.display = 'none';
+    P.$('act-demos').style.display = '';
+    window.scrollTo(0, 0);
+    P.dev.renderSteps();
+    P.dev.coresNote();
+    GUI.setCli('cli-alldemos', P.dev.cli());
+    if (!P.dev.res) { P.dev.list(); }
+};
+
+P.dev.close = function () {
+    P.$('act-demos').style.display = 'none';
+    P.$('act-main').style.display = '';
+};
+
+P.dev.stepLevels = function () {
+    // every reduction level and its steps over all instrument modes (level
+    // order, then step order) - from the setup choices
+    var choices = P.setup.choices;
+    if (!choices) { return null; }
+    var levels = [];
+    choices.instruments.forEach(function (inst) {
+        inst.modes.forEach(function (mode) {
+            mode.levels.forEach(function (level) {
+                var have = levels.filter(function (lvl) {
+                    return lvl.name === level.name; })[0];
+                if (!have) { have = {name: level.name, steps: []};
+                             levels.push(have); }
+                level.steps.forEach(function (step) {
+                    if (have.steps.indexOf(step.name) < 0) {
+                        have.steps.push(step.name); }
+                });
+            });
+        });
+    });
+    return levels;
+};
+
+P.dev.renderSteps = function () {
+    // one card per level, a check box per step (all ticked by default)
+    var holder = P.$('dev-steps');
+    if (P.dev.levels) { return; }
+    var levels = P.dev.stepLevels();
+    if (!levels) {
+        GUI.get('api/pogos/setup_choices').then(function (data) {
+            P.setup.choices = P.setup.choices || data;
+            P.dev.renderSteps();
+        }).catch(GUI.fail);
+        return;
+    }
+    P.dev.levels = levels;
+    var off = GUI.recall('dev-steps-off', []);
+    holder.innerHTML = levels.map(function (level, lit) {
+        return '<div class="dev-level" data-dev-level="' + lit + '"><h4>' +
+            GUI.esc(level.name) + '<span class="dev-level-btns">' +
+            '<button onclick="P.dev.levelSteps(' + lit + ', true)" ' +
+            'title="Tick every ' + GUI.esc(level.name.toLowerCase()) +
+            ' step">All</button><button onclick="P.dev.levelSteps(' + lit +
+            ', false)" title="No ' + GUI.esc(level.name.toLowerCase()) +
+            ' step (skip this level)">None</button></span></h4>' +
+            '<div class="dev-level-steps">' +
+            level.steps.map(function (step) {
+                return '<label class="inline"><input type="checkbox" ' +
+                    'data-dev-step="' + GUI.esc(step) + '"' +
+                    (off.indexOf(step) >= 0 ? '' : ' checked') +
+                    ' onchange="P.dev.changed()"> ' + GUI.esc(step) +
+                    '</label>';
+            }).join('') + '</div></div>';
+    }).join('');
+    P.dev.markLevels();
+};
+
+P.dev.stepBoxes = function () {
+    return Array.prototype.slice.call(
+        document.querySelectorAll('#dev-steps [data-dev-step]'));
+};
+
+P.dev.levelSteps = function (index, on) {
+    // tick / untick every step of one level (None = skip the level)
+    document.querySelectorAll('#dev-steps [data-dev-level="' + index +
+                              '"] [data-dev-step]')
+        .forEach(function (box) { box.checked = on; });
+    P.dev.changed();
+};
+
+P.dev.markLevels = function () {
+    // a level with nothing ticked is shown as skipped
+    document.querySelectorAll('#dev-steps [data-dev-level]')
+        .forEach(function (card) {
+            var any = card.querySelector('[data-dev-step]:checked');
+            card.classList.toggle('dev-level-off', !any);
+        });
+};
+
+P.dev.setCores = function (number) {
+    P.$('dev-cores').value = number;
+    P.dev.changed();
+};
+
+P.dev.coresNote = function () {
+    // say plainly what the cores value means (1 = one after another)
+    var cores = P.dev.form().cores;
+    var note = P.$('dev-cores-note');
+    note.textContent = cores === 1 ?
+        'One task at a time: every demo runs one after another (slow) - ' +
+        'raise this to run several at once.' :
+        cores + ' tasks run at the same time; the next starts when one ' +
+        'finishes. Each task is one pogos_setup + pogos_run.';
+    note.classList.toggle('dev-cores-warn', cores === 1);
+};
+
+P.dev.confirmCores = function (value) {
+    // the cores box of the confirmation (copied to the options box)
+    var cores = Math.max(1, parseInt(value, 10) || 1);
+    P.$('dev-cores').value = cores;
+    P.dev.coresNote();
+    GUI.setCli('cli-alldemos', P.dev.cli());
+    var note = P.$('dev-confirm-cores-note');
+    if (!note) { return; }
+    var ntask = P.dev.confirmRes ? P.dev.confirmRes.nrun : 0;
+    note.textContent = cores === 1 ? 'Only ONE task at a time: the ' +
+        ntask + ' tasks run one after another. Raise this to run ' +
+        'several at once.' : cores + ' of the ' + ntask + ' tasks run at ' +
+        'the same time; the next starts when one finishes.';
+    note.classList.toggle('dev-cores-warn', cores === 1);
+};
+
+P.dev.allSteps = function (on) {
+    P.dev.stepBoxes().forEach(function (box) { box.checked = on; });
+    P.dev.changed();
+};
+
+P.dev.steps = function () {
+    // the ticked steps ([] = every step, null = none ticked)
+    var boxes = P.dev.stepBoxes();
+    var on = boxes.filter(function (box) { return box.checked; })
+        .map(function (box) { return box.getAttribute('data-dev-step'); });
+    if (boxes.length && on.length === 0) { return null; }
+    return on.length === boxes.length ? [] : on;
+};
 
 P.dev.form = function () {
     return {path: P.$('dev-path').value.trim(),
             cores: parseInt(P.$('dev-cores').value, 10) || 1,
             only: P.$('dev-only').value, exclude: P.$('dev-exclude').value,
+            steps: P.dev.steps() || [],
+            full_chains: P.$('dev-full').checked,
             setup_only: P.$('dev-setup-only').checked,
-            reset: P.$('dev-reset').checked, all: P.$('dev-all').checked};
+            reset: P.$('dev-reset').checked, all: P.$('dev-all').checked,
+            stream_plots: P.$('dev-stream').checked};
 };
 
 P.dev.cli = function () {
@@ -2350,54 +2549,163 @@ P.dev.cli = function () {
                                                item.trim())); }
         });
     });
+    if (form.steps.length) { args.push(quote('--steps=' +
+                                             form.steps.join(','))); }
+    if (form.full_chains) { args.push('--full_chains'); }
     if (form.setup_only) { args.push('--setup_only'); }
     if (form.reset) { args.push('--reset'); }
     if (form.all) { args.push('--all'); }
+    if (form.stream_plots) {
+        args.push('--stream_dir=' + quote((P.path || '') +
+                                          '/pogos_gui/plot_stream'));
+    }
     return args.join(' ');
 };
 
-P.dev.changed = function () {
-    P.dev.tasks = null;
-    P.$('dev-list').textContent = '';
+P.dev.changed = function (typing) {
+    // re-list (the demos are cached by the server, so this is quick) -
+    // typing waits for a pause
+    if (P.dev.levels) {
+        GUI.store('dev-steps-off', P.dev.stepBoxes().filter(function (box) {
+            return !box.checked; }).map(function (box) {
+            return box.getAttribute('data-dev-step'); }));
+    }
+    P.dev.markLevels();
+    P.dev.coresNote();
     GUI.setCli('cli-alldemos', P.dev.cli());
+    clearTimeout(P.dev.timer);
+    P.dev.timer = setTimeout(function () { P.dev.list(); },
+                             typing ? 600 : 50);
 };
 
-P.dev.list = function () {
-    // the tasks this run would try
+P.dev.list = function (refresh) {
+    // the tasks this run would try (refresh: find the demos again)
     if (!P.path) { GUI.toast('Set the POGOS path first', 'bad');
                    return Promise.resolve(null); }
-    var box = P.$('dev-list');
-    box.textContent = 'Finding the demos...';
-    return GUI.post('api/pogos/alldemos_list', {form: P.dev.form()})
+    var note = P.$('dev-list-note');
+    if (P.dev.steps() === null) {
+        P.dev.res = {tasks: [], nrun: 0, path: P.dev.form().path || P.path,
+                     include_all: false};
+        P.dev.renderList();
+        note.textContent = 'No reduction step ticked.';
+        return Promise.resolve(P.dev.res);
+    }
+    var seq = ++P.dev.seq;
+    var slow = !P.dev.res || !!refresh;
+    note.textContent = slow ? 'Finding the demos...' : 'Updating...';
+    P.dev.loading(seq, slow);
+    return GUI.post('api/pogos/alldemos_list',
+                    {form: P.dev.form(), refresh: !!refresh})
         .then(function (res) {
+            if (seq !== P.dev.seq) { return null; }
+            P.dev.loading(null);
             if (res.success === false || res.error) {
-                box.textContent = res.message || res.error;
+                note.textContent = res.message || res.error;
                 return null;
             }
+            P.dev.res = res;
             P.dev.tasks = res.tasks;
-            var nbad = res.tasks.filter(function (task) {
-                return !task.runnable; }).length;
-            var number = 0;
-            box.innerHTML = '<b>' + res.nrun + ' tasks to run</b> in <code>' +
-                GUI.esc(res.path) + '</code> (' + res.tasks.length +
-                ' found, ' + nbad + ' without input files' + (nbad ?
-                (res.include_all ? ' - tried anyway' : ' - not run') : '') +
-                '):<br>' + res.tasks.map(function (task) {
-                    var runs = task.runnable || res.include_all;
-                    var line = (runs ? (++number) + '. ' : '&ndash; ') +
-                        GUI.esc(task.name);
-                    if (!task.runnable) {
-                        line = '<span style="color:var(--danger)">' + line + ' <b>[cannot ' +
-                            'run: no inputs]</b></span><br><span ' +
-                            'class="small" style="margin-left:2em">' +
-                            task.problems.map(GUI.esc).join('<br>') +
-                            '</span>';
-                    }
-                    return line;
-                }).join('<br>');
+            P.dev.renderList();
             return res;
-        }).catch(function (error) { box.textContent = ''; GUI.fail(error);
-                                    return null; });
+        }).catch(function (error) {
+            if (seq === P.dev.seq) { note.textContent = '';
+                                     P.dev.loading(null); }
+            GUI.fail(error);
+            return null;
+        });
+};
+
+P.dev.loading = function (seq, slow) {
+    // a loading row in the table (after 0.4 s, so quick updates do not
+    // flash) with the time so far; seq null = done. The Run button waits.
+    clearInterval(P.dev.loadTimer);
+    clearTimeout(P.dev.loadDelay);
+    var button = P.$('dev-run-btn');
+    button.disabled = seq !== null;
+    if (seq === null) { return; }
+    var start = Date.now();
+    var show = function () {
+        if (seq !== P.dev.seq) { return; }
+        var secs = Math.round((Date.now() - start) / 1000);
+        var html = '<tr class="dev-loading"><td colspan="20"><span ' +
+            'class="dev-spinner"></span> ' + (slow ? 'Finding every ' +
+            'demo and reduction step combination (pogos_run_demos ' +
+            '--list, about 20 s the first time)' : 'Updating the list') +
+            '... <span class="muted">' + secs + ' s</span></td></tr>';
+        var body = P.$('dev-list');
+        var row = body.querySelector('tr.dev-loading');
+        if (row) { row.outerHTML = html; }
+        else { body.insertAdjacentHTML('afterbegin', html); }
+        body.classList.add('dev-busy');
+        P.$('dev-run-note').textContent = 'Waiting for the list of ' +
+            'demos...';
+    };
+    P.dev.loadDelay = setTimeout(function () {
+        show();
+        P.dev.loadTimer = setInterval(show, 1000);
+    }, 400);
+};
+
+P.dev.renderList = function () {
+    // the table of demo tasks (one row per demo x step combination)
+    var res = P.dev.res;
+    var body = P.$('dev-list');
+    body.classList.remove('dev-busy');
+    if (!res) { body.innerHTML = ''; return; }
+    var levels = (P.dev.levels || []).map(function (lvl) {
+        return lvl.name; });
+    res.tasks.forEach(function (task) {
+        Object.keys(task.selection || {}).forEach(function (level) {
+            if (levels.indexOf(level) < 0) { levels.push(level); }
+        });
+    });
+    P.$('dev-table').querySelector('thead').innerHTML = '<tr><th>#</th>' +
+        '<th>Demo</th><th>Instrument mode</th>' + levels.map(function (lvl) {
+            return '<th>' + GUI.esc(lvl) + '</th>'; }).join('') +
+        '<th>Runs</th></tr>';
+    var filter = P.$('dev-filter').value.trim().toLowerCase();
+    var number = 0;
+    var shown = 0;
+    var nbad = 0;
+    var rows = res.tasks.map(function (task) {
+        var runs = task.runnable || res.include_all;
+        var index = runs ? ++number : null;
+        if (!task.runnable) { nbad++; }
+        var text = [task.name, task.title, task.instmode, task.demo]
+            .concat(task.steps).join(' ').toLowerCase();
+        if (filter && text.indexOf(filter) < 0) { return ''; }
+        shown++;
+        var state = task.runnable ? '<span class="pill ok">yes</span>' :
+            res.include_all ? '<span class="pill warn">tried (no ' +
+            'inputs)</span>' : '<span class="pill bad">no: no inputs' +
+            '</span>';
+        if (!task.runnable) {
+            state += '<div class="small muted dev-problems">' +
+                task.problems.map(GUI.esc).join('<br>') + '</div>';
+        }
+        return '<tr class="' + (runs ? '' : 'dev-skip') + '"><td>' +
+            (index === null ? '&ndash;' : index) + '</td><td><div ' +
+            'class="dev-title">' + GUI.esc(task.title || task.demo) +
+            '</div><div class="small muted mono">' + GUI.esc(task.name) +
+            '</div></td><td class="small">' + GUI.esc(task.instmode) +
+            '</td>' + levels.map(function (lvl) {
+                var steps = (task.selection || {})[lvl] || [];
+                return '<td>' + (steps.length ? steps.map(function (step) {
+                    return '<span class="pill run">' + GUI.esc(step) +
+                        '</span>'; }).join(' ') : '<span class="muted">' +
+                    '&ndash;</span>') + '</td>';
+            }).join('') + '<td>' + state + '</td></tr>';
+    }).join('');
+    body.innerHTML = rows || '<tr><td colspan="' + (levels.length + 4) +
+        '" class="muted">No demos match the selection.</td></tr>';
+    var summary = res.nrun + ' task(s) to run (' + res.tasks.length +
+        ' found, ' + nbad + ' without input files' + (nbad ?
+        (res.include_all ? ' - tried anyway' : ' - not run') : '') + ')';
+    P.$('dev-list-note').textContent = summary + (filter ? ' - ' + shown +
+        ' shown' : '') + ' in ' + res.path;
+    var cores = P.dev.form().cores;
+    P.$('dev-run-note').textContent = summary + ' - ' + (cores === 1 ?
+        '1 at a time (one after another)' : cores + ' at a time') + '.';
 };
 
 P.dev.run = function () {
@@ -2408,24 +2716,52 @@ P.dev.run = function () {
         if (!res.nrun) { GUI.toast('No runnable demos match', 'bad');
                          return; }
         var nbad = res.tasks.length - res.nrun;
+        P.dev.confirmRes = res;
+        setTimeout(function () { P.dev.confirmCores(form.cores); }, 0);
         GUI.confirmTyped({
-            title: 'Run all demos', word: 'alldemos', label: 'Run all demos',
+            title: 'Run all demos', word: 'ALLDEMOS', label: 'Run all demos',
             html: '<p>This sets up and runs <b>' + res.nrun +
-                ' demo tasks</b> in <code>' + GUI.esc(res.path) + '</code> (' +
-                form.cores + ' in parallel).</p>' + (nbad ? '<p>' + nbad +
-                ' demo(s) without input files are not run (see List).</p>' :
-                '') + '<p>It can take many hours, ' +
-                'downloads every demo input that is not cached yet and ' +
-                'overwrites the yaml files of these demos in that path.</p>' +
-                '<p class="muted">Progress: Processes tab (kind alldemo) and ' +
-                'the console below.</p>'
+                ' demo tasks</b> in <code>' + GUI.esc(res.path) +
+                '</code>.</p>' +
+                // the cores (kept in sync with the options box)
+                '<div class="dev-cores-box"><label class="dev-cores-label" ' +
+                'for="dev-confirm-cores">Tasks at once</label>' +
+                '<input id="dev-confirm-cores" type="number" min="1" ' +
+                'value="' + form.cores + '" oninput="P.dev.confirmCores(' +
+                'this.value)"><span id="dev-confirm-cores-note" class="' +
+                'small dev-cores-note"></span></div>' +
+                (form.steps.length ? '<p>Steps: ' + form.steps.map(
+                    GUI.esc).join(', ') + '</p>' : '') +
+                (form.full_chains ? '<p>Full chains only.</p>' : '') +
+                (nbad ? '<p>' + nbad + ' demo(s) without input files are ' +
+                'not run (see the table).</p>' : '') + '<p>It can take ' +
+                'many hours, downloads every demo input that is not ' +
+                'cached yet and overwrites the yaml files of these demos ' +
+                'in that path.</p>' +
+                '<p class="muted">Progress: the Status tab (every task ' +
+                'is listed, pending until it starts) and the console ' +
+                'below.</p>' +
+                // the plot choice (kept in sync with the options)
+                '<p><label class="inline"><input type="checkbox" ' +
+                'id="dev-confirm-stream"' +
+                (P.$('dev-stream').checked ? ' checked' : '') +
+                ' onchange="P.$(\'dev-stream\').checked = this.checked;' +
+                ' GUI.setCli(\'cli-alldemos\', P.dev.cli())"> <b>Stream ' +
+                'plots</b> of every run to the Plots / Status tabs ' +
+                '(untick: no plots)</label></p>'
         }).then(function (ok) {
             if (!ok) { return; }
+            // the form as confirmed (the cores / plots may have changed)
+            form = P.dev.form();
             GUI.startJob('api/pogos/alldemos', {form: form,
                                                 confirm: 'alldemos'},
                          GUI.consoles.developer);
         });
     };
+    if (P.dev.steps() === null) {
+        GUI.toast('Tick at least one reduction step', 'bad'); return; }
+    // always list again first (the run uses exactly what is confirmed)
+    clearTimeout(P.dev.timer);
     P.dev.list().then(go);
 };
 
@@ -2507,14 +2843,26 @@ P.status.bar = function (done, total, detail) {
         GUI.esc(detail) + '</div>' : '');
 };
 
-P.status.visible = function () {
-    // the runs that pass the active-only, flavour and text filters
+// the run states of the summary buttons (always shown / only if any)
+P.status.STATES = ['pending', 'running', 'complete', 'failed', 'stopped'];
+P.status.EXTRA_STATES = ['lost', 'not run', 'unknown'];
+// the state picked in the summary ('' = all)
+P.status.state = '';
+
+P.status.visible = function (ignoreState) {
+    // the runs that pass the state, active-only, flavour and text filters
+    //   (ignoreState: not the state / active-only ones - summary counts)
     var active = P.$('status-active-only').checked;
     var flavour = P.$('status-flavour').value;
     var words = P.$('status-filter').value.toLowerCase().split(/\s+/)
         .filter(function (w) { return w; });
     return P.status.runs.filter(function (run) {
-        if (active && run.status !== 'running' && run.status !== 'unknown') {
+        if (!ignoreState && P.status.state &&
+                run.status !== P.status.state) {
+            return false;
+        }
+        if (!ignoreState && active && run.status !== 'running' &&
+                run.status !== 'unknown') {
             return false;
         }
         if (flavour && (run.flavours || []).indexOf(flavour) < 0) {
@@ -2549,11 +2897,33 @@ P.status.fillFlavours = function () {
     sel.value = cur;
 };
 
+P.status.renderSummary = function () {
+    // count buttons per run state (shared aperocore GUI.summary, as in
+    //   apero_queue) of the runs passing the flavour / text filters - a
+    //   click shows only that state, a second click (or ALL) every run
+    var runs = P.status.visible(true);
+    var counts = {};
+    runs.forEach(function (run) {
+        counts[run.status] = (counts[run.status] || 0) + 1; });
+    var states = ['all'].concat(P.status.STATES).concat(
+        P.status.EXTRA_STATES.filter(function (st) { return counts[st]; }));
+    GUI.summary('status-summary', [{label: 'Runs', states: states,
+                                    counts: counts, total: runs.length,
+                                    unit: 'run'}],
+                {active: P.status.state || 'all',
+                 onPick: function (state) {
+                     P.status.state = (state === 'all' ||
+                                       state === P.status.state) ? '' : state;
+                     P.status.renderRuns();
+                 }});
+};
+
 P.status.renderRuns = function () {
     P.$('status-runs-view').style.display = '';
     P.$('status-run-view').style.display = 'none';
     var body = P.$('status-runs');
     P.status.fillFlavours();
+    P.status.renderSummary();
     var runs = P.status.visible();
     var nrun = P.status.runs.filter(function (r) {
         return r.status === 'running'; }).length;
@@ -2561,12 +2931,12 @@ P.status.renderRuns = function () {
         nrun + ' running' + (runs.length < P.status.runs.length ? ', ' +
         runs.length + ' shown' : '');
     if (runs.length === 0 && P.status.runs.length > 0) {
-        body.innerHTML = '<tr><td colspan="10" class="muted">No runs ' +
+        body.innerHTML = '<tr><td colspan="11" class="muted">No runs ' +
             'match the filters.</td></tr>';
         return;
     }
     if (runs.length === 0) {
-        body.innerHTML = '<tr><td colspan="10" class="muted">No runs ' +
+        body.innerHTML = '<tr><td colspan="11" class="muted">No runs ' +
             'recorded yet - start one on the Run tab (runs from a ' +
             'terminal or batch job appear here too).</td></tr>';
         return;
@@ -2586,7 +2956,8 @@ P.status.renderRuns = function () {
             '</td><td class="nowrap small">' + P.status.duration(
                 run.started, run.ended) + '</td><td class="small">' +
             GUI.esc(run.slurm_job ? 'slurm ' + run.slurm_job :
-                    run.host + ' pid ' + run.pid) + '</td></tr>';
+                    run.host + ' pid ' + run.pid) + '</td>' +
+            P.status.runActionsHtml(run) + '</tr>';
     }).join('');
     body.querySelectorAll('tr').forEach(function (tr) {
         var id = tr.getAttribute('data-id');
@@ -2594,7 +2965,74 @@ P.status.renderRuns = function () {
             ev.stopPropagation();
             P.status.checked[id] = this.checked;
         };
+        var action = tr.querySelector('.status-run-action');
+        if (action) {
+            action.onclick = function (ev) { ev.stopPropagation(); };
+            action.onchange = function () {
+                P.status.runAction(id, this.value, this);
+            };
+        }
         tr.onclick = function () { P.status.show(id); };
+    });
+};
+
+P.status.runActionsHtml = function (run) {
+    var active = ['running', 'pending', 'unknown'].indexOf(run.status) >= 0;
+    var options = [];
+    if (run.yaml && (!active || (run.controllable && !run.kind))) {
+        options.push('<option value="restart">Restart once' +
+                     (P.run.batchOnly() ? ' (batch)' : '') + '</option>');
+    }
+    if (active && run.controllable && !run.kind) {
+        options.push('<option value="stop">Stop</option>');
+    }
+    if (!active) {
+        options.push('<option value="remove">Remove from list</option>');
+    }
+    if (!options.length) {
+        return '<td class="row-actions"><span class="muted small">' +
+            'Not controllable</span></td>';
+    }
+    return '<td class="row-actions"><select class="status-run-action" ' +
+        'aria-label="Actions for ' + GUI.esc(run.yaml_name) + '">' +
+        '<option value="">Actions...</option>' + options.join('') +
+        '</select></td>';
+};
+
+P.status.runAction = function (id, action, select) {
+    if (!action) { return; }
+    var run = P.status.runs.filter(function (item) {
+        return item.id === id;
+    })[0];
+    if (!run) { return; }
+    var batch = action === 'restart' && P.run.batchOnly();
+    var title = action === 'stop' ? 'Stop run' :
+        (action === 'remove' ? 'Remove run record' :
+         (batch ? 'Restart once via batch' : 'Restart once'));
+    var verb = action === 'stop' ? 'Stop' :
+        (action === 'remove' ? 'Remove' : 'Restart');
+    var html = verb + ' <b>' + GUI.esc(run.yaml_name) + '</b>' +
+        (action === 'restart' ? ' as one run' +
+         (batch ? ' submitted to Slurm' : ' on this machine') : '') + '?';
+    if (action === 'remove') {
+        html += ' Project outputs are not deleted.';
+    }
+    GUI.confirm(title, html, verb).then(function (ok) {
+        if (!ok) { select.value = ''; return; }
+        GUI.post('api/pogos/run_action', {id: id, action: action,
+                                         batch_only: batch})
+            .then(function (res) {
+                GUI.toast(res.message, 'ok', 7000);
+                if (action === 'restart' && !batch) {
+                    GUI.consoles.run.focus();
+                }
+                P.status.checked[id] = false;
+                P.status.refresh();
+                GUI.refreshState();
+            }).catch(function (err) {
+                select.value = '';
+                GUI.fail(err);
+            });
     });
 };
 
@@ -3036,41 +3474,286 @@ P.status.removeSelected = function () {
 /* ==========================================================================
    Plot stream (figures runs show, streamed instead of plot windows)
    ========================================================================== */
-P.stream = {streams: [], name: null, figures: [], loading: false};
+/* ---- Plots home: one row per project (Stream / On disk buttons) ---- */
+P.plotsHome = {loading: false, key: null};
+// the key of streams without a project (yaml without PROJECT_NAME)
+P.plotsHome.NONE = '';
+
+P.plotsHome.active = function () {
+    return P.$('plotstab-home').classList.contains('active');
+};
+
+P.plotsHome.label = function (project) {
+    return project ? project : '(no project)';
+};
+
+P.plotsHome.show = function () {
+    GUI.setSubTab('plotstab', 'home');
+};
+
+P.plotsHome.open = function (project, which) {
+    // open the stream or the on disk browser of one project
+    project = project || P.plotsHome.NONE;
+    document.querySelectorAll('.plots-project-name').forEach(function (el) {
+        el.textContent = P.plotsHome.label(project);
+    });
+    if (which === 'stream') {
+        if (project !== P.stream.project) {
+            P.stream.project = project;
+            P.stream.selected = {};
+        }
+        P.stream.name = null;
+        P.stream.figures = [];
+        P.$('stream-follow').checked = false;
+        P.stream.setView('list');
+        P.stream.listKey = null;
+        P.stream.renderList();
+        // a single run: straight to its plots
+        var own = P.stream.projStreams();
+        if (own.length === 1) {
+            GUI.setSubTab('plotstab', which);
+            P.stream.select(own[0].name);
+            return;
+        }
+    } else {
+        P.plots.select(project, P.plots.sel.project === project ?
+                       P.plots.sel.module : null);
+    }
+    GUI.setSubTab('plotstab', which);
+};
+
+P.plotsHome.refresh = function () {
+    if (!P.path || P.plotsHome.loading) { return; }
+    P.plotsHome.loading = true;
+    Promise.all([GUI.get('api/pogos/streams'), GUI.get('api/pogos/plots')])
+        .then(function (res) {
+            P.plotsHome.loading = false;
+            P.stream.streams = res[0].streams;
+            P.plots.data = res[1];
+            P.plotsHome.render();
+        }).catch(function (err) {
+            P.plotsHome.loading = false;
+            GUI.fail(err);
+        });
+};
+
+P.plotsHome.clearStreams = function () {
+    // delete every stream of every project (plots on disk are kept)
+    GUI.get('api/pogos/streams').then(function (data) {
+        var names = data.streams.map(function (st) { return st.name; });
+        if (!names.length) {
+            GUI.toast('No streamed plots to clear', 'ok');
+            return;
+        }
+        var nfig = data.streams.reduce(function (sum, st) {
+            return sum + st.count; }, 0);
+        GUI.confirm('Clear all streams', 'Delete the streamed plots of ' +
+                    '<b>every</b> run of every project (' + names.length +
+                    ' run(s), ' + nfig + ' plot(s))? Plots saved on disk ' +
+                    'are kept.', 'Delete all')
+            .then(function (ok) {
+                if (!ok) { return; }
+                GUI.post('api/pogos/stream_remove', {names: names})
+                    .then(function (res) {
+                        GUI.toast(res.message, res.success ? 'ok' : 'bad');
+                        P.stream.selected = {};
+                        P.stream.name = null;
+                        P.stream.figures = [];
+                        P.plotsHome.key = null;
+                        P.plotsHome.refresh();
+                    }).catch(GUI.fail);
+            });
+    }).catch(GUI.fail);
+};
+
+P.plotsHome.rows = function () {
+    // every project with streams and / or plots on disk
+    var rows = {};
+    var row = function (name) {
+        if (!rows[name]) {
+            rows[name] = {name: name, streams: 0, figures: 0, disk: 0,
+                          modules: [], latest: null};
+        }
+        return rows[name];
+    };
+    var later = function (r, t) {
+        if (t && (r.latest === null || t > r.latest)) { r.latest = t; }
+    };
+    P.stream.streams.forEach(function (st) {
+        var r = row(st.project || P.plotsHome.NONE);
+        r.streams += 1;
+        r.figures += st.count;
+        later(r, st.newest || st.started);
+    });
+    ((P.plots.data || {}).projects || []).forEach(function (proj) {
+        var r = row(proj.name);
+        r.disk = proj.count;
+        r.modules = proj.modules.map(function (m) { return m.name; });
+        proj.modules.forEach(function (m) {
+            m.dirs.forEach(function (d) {
+                d.images.forEach(function (img) { later(r, img.mtime); });
+            });
+        });
+    });
+    return Object.keys(rows).map(function (k) { return rows[k]; })
+        .sort(function (a, b) { return (b.latest || 0) - (a.latest || 0); });
+};
+
+P.plotsHome.render = function () {
+    var holder = P.$('plots-home-list');
+    var rows = P.plotsHome.rows();
+    var filter = P.$('plots-home-filter').value.trim().toLowerCase();
+    var shown = rows.filter(function (r) {
+        return !filter || P.plotsHome.label(r.name).toLowerCase()
+            .indexOf(filter) >= 0;
+    });
+    P.$('plots-home-note').textContent = (filter ? shown.length + ' of ' :
+        '') + rows.length + ' project(s) with plots, newest first';
+    var key = JSON.stringify(shown);
+    if (key === P.plotsHome.key) { return; }
+    P.plotsHome.key = key;
+    if (shown.length === 0) {
+        holder.innerHTML = '<div class="pm-empty muted">' + (rows.length ?
+            'No project name matches.' : 'No plots yet - they appear here ' +
+            'while POGOS runs (streamed figures for runs started from the ' +
+            'Run tab).') + '</div>';
+        return;
+    }
+    holder.innerHTML = shown.map(function (r) {
+        return '<div class="pm-row plots-home-row" data-name="' +
+            GUI.esc(r.name) + '"><span class="pm-name">' +
+            GUI.esc(P.plotsHome.label(r.name)) + '</span><span ' +
+            'class="pm-mods">' + r.modules.map(function (m) {
+                return '<span class="pill">' + GUI.esc(m) + '</span>';
+            }).join('') + '</span><span class="num">' + r.streams +
+            (r.streams ? '<br><span class="muted small">' + r.figures +
+             ' figure(s)</span>' : '') + '</span><span class="num">' +
+            r.disk + '</span><span class="small">' + (r.latest ?
+            GUI.fmtTime(r.latest) + '<br><span class="muted">' +
+            GUI.fmtAge(r.latest) + '</span>' : '') + '</span>' +
+            '<span class="row-actions"><button class="small" data-open=' +
+            '"stream"' + (r.streams ? '' : ' disabled') + '>Streamed (' +
+            r.streams + ' run' + (r.streams === 1 ? '' : 's') + ')</button> <button class="small" data-open="disk"' +
+            (r.disk ? '' : ' disabled') + '>On disk (' + r.disk +
+            ')</button></span></div>';
+    }).join('');
+    holder.querySelectorAll('.pm-row').forEach(function (el) {
+        var name = el.getAttribute('data-name');
+        el.querySelectorAll('[data-open]').forEach(function (btn) {
+            btn.onclick = function (ev) {
+                ev.stopPropagation();
+                P.plotsHome.open(name, btn.getAttribute('data-open'));
+            };
+        });
+        el.onclick = function () {
+            // the row: its streams if any, else the plots on disk
+            var stream = el.querySelector('[data-open="stream"]');
+            P.plotsHome.open(name, stream.disabled ? 'disk' : 'stream');
+        };
+    });
+};
+
+/* ---- Plot stream of one project ---- */
+P.stream = {streams: [], name: null, figures: [], loading: false,
+            view: 'list', selected: {}, listKey: null, project: '',
+            flavour: ''};
 
 P.stream.init = function () {
     P.$('stream-size').onchange = P.stream.renderGallery;
+    P.$('stream-flavour').onchange = function () {
+        P.stream.flavour = this.value;
+        P.stream.renderGallery();
+    };
+    P.$('stream-follow').onchange = function () {
+        if (this.checked) { P.stream.refresh(); }
+    };
+    P.$('plots-home-filter').oninput = P.debounce(P.plotsHome.render, 150);
     GUI.onTab('plots', function () {
         if (P.stream.active()) { P.stream.refresh(); }
+        else if (P.plotsHome.active()) { P.plotsHome.refresh(); }
         else { P.plots.refresh(); }
     });
+    GUI.onTab('plotstab:home', P.plotsHome.refresh);
     GUI.onTab('plotstab:stream', P.stream.refresh);
     GUI.onTab('plotstab:disk', P.plots.refresh);
     setInterval(function () {
-        if (GUI.currentTab === 'plots' && P.stream.active() &&
-            !document.hidden) { P.stream.refresh(); }
+        if (GUI.currentTab !== 'plots' || document.hidden) { return; }
+        if (P.stream.active()) { P.stream.refresh(); }
     }, 3000);
-    GUI.setSubTab('plotstab', GUI.recall('subtab-plotstab', 'stream'));
+    setInterval(function () {
+        if (GUI.currentTab === 'plots' && P.plotsHome.active() &&
+            !document.hidden) { P.plotsHome.refresh(); }
+    }, 15000);
+    // always start on the projects
+    GUI.setSubTab('plotstab', 'home');
+};
+
+P.stream.projStreams = function () {
+    // the streams of the open project (newest first)
+    return P.stream.streams.filter(function (st) {
+        return (st.project || P.plotsHome.NONE) === P.stream.project;
+    });
 };
 
 P.stream.active = function () {
     return P.$('plotstab-stream').classList.contains('active');
 };
 
+P.stream.label = function (st) {
+    // the readable name of a stream (its yaml file name)
+    return GUI.basename(st.yaml || st.name).replace(/\.ya?ml$/i, '');
+};
+
+P.stream.setView = function (view) {
+    P.stream.view = view;
+    P.$('stream-listview').style.display = view === 'list' ? '' : 'none';
+    P.$('stream-detail').style.display = view === 'detail' ? '' : 'none';
+};
+
 P.stream.show = function (name) {
-    // open one stream (e.g. from the Status tab)
-    P.$('stream-follow').checked = false;
-    P.stream.select(name);
-    GUI.setTab('plots');
-    GUI.setSubTab('plotstab', 'stream');
+    // open one stream (e.g. from the Status tab) in its project
+    GUI.get('api/pogos/streams').then(function (data) {
+        P.stream.streams = data.streams;
+        var st = P.stream.find(name);
+        GUI.setTab('plots');
+        P.plotsHome.open(st ? st.project : P.plotsHome.NONE, 'stream');
+        P.stream.select(name);
+    }).catch(GUI.fail);
 };
 
 P.stream.select = function (name) {
+    // open the figures of one stream (detail view)
     if (name !== P.stream.name) {
         P.stream.name = name;
         P.stream.figures = [];
-        P.stream.renderGallery();
+        P.stream.flavour = '';
     }
+    P.stream.setView('detail');
+    P.stream.renderTitle();
+    P.stream.renderGallery();
+    P.stream.refresh();
+};
+
+P.stream.single = function () {
+    // whether the open project has just one run (no runs list)
+    return P.stream.projStreams().length <= 1;
+};
+
+P.stream.back = function () {
+    // back to the runs of the project (the projects if just one run)
+    if (P.stream.single()) {
+        P.stream.name = null;
+        P.stream.figures = [];
+        P.stream.setView('list');
+        P.plotsHome.show();
+        return;
+    }
+    P.$('stream-follow').checked = false;
+    P.stream.name = null;
+    P.stream.figures = [];
+    P.stream.setView('list');
+    P.stream.listKey = null;
+    P.stream.renderList();
     P.stream.refresh();
 };
 
@@ -3079,14 +3762,37 @@ P.stream.refresh = function () {
     P.stream.loading = true;
     GUI.get('api/pogos/streams').then(function (data) {
         P.stream.streams = data.streams;
-        if (P.$('stream-follow').checked && data.streams.length &&
-            data.streams[0].name !== P.stream.name) {
-            P.stream.name = data.streams[0].name;
-            P.stream.figures = [];
+        var names = {};
+        data.streams.forEach(function (st) {
+            if ((st.project || P.plotsHome.NONE) === P.stream.project) {
+                names[st.name] = true;
+            }
+        });
+        // forget selections of streams that are gone
+        Object.keys(P.stream.selected).forEach(function (name) {
+            if (!names[name]) { delete P.stream.selected[name]; }
+        });
+        if (P.stream.view === 'detail') {
+            var own = P.stream.projStreams();
+            if (P.$('stream-follow').checked && own.length &&
+                own[0].name !== P.stream.name) {
+                P.stream.name = own[0].name;
+                P.stream.figures = [];
+                P.stream.flavour = '';
+            }
+            if (P.stream.name && !names[P.stream.name]) {
+                // the open stream was deleted
+                P.stream.loading = false;
+                P.stream.back();
+                return;
+            }
         }
         P.stream.renderList();
-        if (!P.stream.name) { P.stream.loading = false;
-                              P.stream.renderGallery(); return; }
+        if (P.stream.view !== 'detail' || !P.stream.name) {
+            P.stream.loading = false;
+            return;
+        }
+        P.stream.renderTitle();
         return GUI.get('api/pogos/stream', {name: P.stream.name,
                                             since: P.stream.figures.length})
             .then(function (res) {
@@ -3101,41 +3807,151 @@ P.stream.refresh = function () {
     }).catch(function () { P.stream.loading = false; });
 };
 
+P.stream.find = function (name) {
+    return P.stream.streams.filter(function (st) {
+        return st.name === name; })[0] || null;
+};
+
+P.stream.renderTitle = function () {
+    // project - run started ... (the back button: runs or projects)
+    var st = P.stream.find(P.stream.name);
+    var title = P.$('stream-title');
+    title.textContent = P.plotsHome.label(P.stream.project) + ' · run ' +
+        (st ? GUI.fmtTime(st.started) : P.stream.name || '');
+    title.title = st ? (st.yaml || '') + '\n' + st.name : '';
+    P.$('stream-back').innerHTML = P.stream.single() ? '&larr; Projects' :
+        '&larr; Runs';
+};
+
 P.stream.renderList = function () {
+    // one row per run (stream) of the project, newest first
     var holder = P.$('stream-list');
-    if (P.stream.streams.length === 0) {
-        holder.innerHTML = '<p class="muted small">No streamed plots yet - ' +
-            'figures of runs started from the Run tab appear here.</p>';
+    var streams = P.stream.projStreams();
+    // only redraw when something changed (keeps hover / focus stable)
+    var key = JSON.stringify([streams, P.stream.selected]);
+    if (key === P.stream.listKey) { return; }
+    P.stream.listKey = key;
+    var nsel = Object.keys(P.stream.selected).length;
+    var total = streams.length;
+    P.$('stream-list-note').textContent = total + ' run(s)' +
+        (nsel ? ', ' + nsel + ' selected' : '');
+    P.$('stream-all').checked = total > 0 && nsel === total;
+    P.$('stream-all').indeterminate = nsel > 0 && nsel < total;
+    if (total === 0) {
+        holder.innerHTML = '<div class="pm-empty muted">No streamed plots ' +
+            'for this project - figures of runs started from the Run tab ' +
+            'appear here.</div>';
         return;
     }
-    holder.innerHTML = P.stream.streams.map(function (st) {
-        return '<div class="pt-node' + (st.name === P.stream.name ?
-            ' active' : '') + '" data-name="' + GUI.esc(st.name) + '"><span ' +
-            'class="pt-name" title="' + GUI.esc(st.yaml || st.name) + '">' +
-            GUI.esc(GUI.basename(st.yaml || st.name)) + '<br><span ' +
-            'class="pt-count">' + GUI.fmtTime(st.started) + ' &middot; ' +
-            GUI.esc(st.kind || '') + '</span></span><span class="pt-count">' +
-            st.count + '</span></div>';
+    holder.innerHTML = streams.map(function (st) {
+        var sel = !!P.stream.selected[st.name];
+        var yamlName = P.stream.label(st);
+        return '<div class="pm-row stream-row' + (sel ? ' selected' : '') +
+            '" data-name="' + GUI.esc(st.name) + '" title="' +
+            GUI.esc((st.yaml || '') + '\n' + st.name) + '">' +
+            '<span><input type="checkbox" class="sr-pick"' +
+            (sel ? ' checked' : '') + ' title="Select"></span>' +
+            '<span><b>' + GUI.esc(GUI.fmtTime(st.started)) + '</b>' +
+            '<br><span class="muted small">' + GUI.esc(GUI.fmtAge(
+                st.started)) + (yamlName !== P.stream.project ?
+            ' &middot; ' + GUI.esc(yamlName) : '') + '</span></span>' +
+            '<span>' + GUI.esc(st.kind || '') + '</span>' +
+            '<span class="num">' + st.count + '</span>' +
+            '<span class="small">' + (st.newest && st.count ?
+            GUI.fmtTime(st.newest) : '<span class="muted">none yet</span>') +
+            '</span><span class="row-actions"><button class="small" ' +
+            'data-act="open">Show plots</button> <button class="small ' +
+            'danger" data-act="del" title="Delete the plots of this run">' +
+            'Delete</button></span></div>';
     }).join('');
-    holder.querySelectorAll('[data-name]').forEach(function (el) {
-        el.onclick = function () {
+    holder.querySelectorAll('.stream-row').forEach(function (row) {
+        var name = row.getAttribute('data-name');
+        var pick = row.querySelector('.sr-pick');
+        pick.onclick = function (ev) { ev.stopPropagation(); };
+        pick.onchange = function () {
+            if (this.checked) { P.stream.selected[name] = true; }
+            else { delete P.stream.selected[name]; }
+            P.stream.renderList();
+        };
+        row.querySelector('[data-act="del"]').onclick = function (ev) {
+            ev.stopPropagation();
+            P.stream.remove([name]);
+        };
+        row.onclick = function () {
             P.$('stream-follow').checked = false;
-            P.stream.select(el.getAttribute('data-name'));
+            P.stream.select(name);
         };
     });
+};
+
+P.stream.selectAll = function (on) {
+    P.stream.selected = {};
+    if (on) {
+        P.stream.projStreams().forEach(function (st) {
+            P.stream.selected[st.name] = true; });
+    }
+    P.stream.renderList();
+};
+
+P.stream.remove = function (names, what) {
+    // delete plot streams (after asking)
+    if (!names.length) {
+        GUI.toast('No stream selected', 'bad');
+        return;
+    }
+    var shown = names.slice(0, 8).map(function (name) {
+        var st = P.stream.find(name);
+        return '<li>' + GUI.esc(st ? GUI.fmtTime(st.started) : name) +
+            ' <span class="muted small">' + GUI.esc(st ? st.count +
+            ' plot(s)' : '') + '</span></li>';
+    }).join('') + (names.length > 8 ? '<li>... and ' + (names.length - 8) +
+                   ' more</li>' : '');
+    GUI.confirm('Delete run plots',
+                'Delete the streamed plots of ' + (what || names.length +
+                ' run(s)') + '?<ul>' + shown + '</ul>', 'Delete')
+        .then(function (ok) {
+            if (!ok) { return; }
+            GUI.post('api/pogos/stream_remove', {names: names})
+                .then(function (res) {
+                    GUI.toast(res.message, res.success ? 'ok' : 'bad');
+                    names.forEach(function (name) {
+                        delete P.stream.selected[name]; });
+                    if (names.indexOf(P.stream.name) >= 0) {
+                        P.stream.back();
+                    } else {
+                        P.stream.refresh();
+                    }
+                }).catch(GUI.fail);
+        });
+};
+
+P.stream.removeSelected = function () {
+    P.stream.remove(Object.keys(P.stream.selected));
+};
+
+P.stream.removeAll = function () {
+    var names = P.stream.projStreams().map(function (st) {
+        return st.name; });
+    P.stream.remove(names, '<b>every</b> run of ' + GUI.esc(
+        P.plotsHome.label(P.stream.project)) + ' (' + names.length + ')');
 };
 
 P.stream.renderGallery = function () {
     var gallery = P.$('stream-gallery');
     gallery.className = 'plots-gallery ' + P.$('stream-size').value;
-    var figures = P.stream.figures.filter(function (f) { return f.path; })
-        .slice().reverse();
-    P.$('stream-note').textContent = P.stream.name ? figures.length +
+    var all = P.stream.figures.filter(function (f) { return f.path; });
+    P.stream.renderFlavours(all);
+    var figures = all.filter(function (f) {
+        return !P.stream.flavour || P.stream.stepKey(f) === P.stream.flavour;
+    }).reverse();
+    P.$('stream-note').textContent = P.stream.name ? (P.stream.flavour ?
+        figures.length + ' of ' : '') + all.length +
         ' figure(s), newest first' : '';
     if (figures.length === 0) {
-        gallery.innerHTML = '<div class="plots-empty">' + (P.stream.name ?
+        gallery.innerHTML = '<div class="plots-empty">' + (all.length ?
+            'No figures of this flavour.' : P.stream.name ?
             'No figures yet - they appear here as the run shows them.' :
-            'Choose a stream on the left.') + '</div>';
+            'Choose a stream.') + '</div>';
         return;
     }
     gallery.innerHTML = figures.map(function (fig, index) {
@@ -3152,6 +3968,34 @@ P.stream.renderGallery = function () {
             GUI.lightbox(items, Number(card.getAttribute('data-index')));
         };
     });
+};
+
+P.stream.stepKey = function (fig) {
+    // the flavour (stage: level / flavour) a figure was shown in
+    var step = fig.step || {};
+    return [step.level, step.flavour].filter(function (p) { return p; })
+        .join(' / ') || '(no step)';
+};
+
+P.stream.renderFlavours = function (figures) {
+    // the flavour (step) filter of the open stream
+    var counts = {}, order = [];
+    figures.forEach(function (fig) {
+        var key = P.stream.stepKey(fig);
+        if (!counts[key]) { counts[key] = 0; order.push(key); }
+        counts[key] += 1;
+    });
+    if (P.stream.flavour && !counts[P.stream.flavour]) {
+        P.stream.flavour = '';
+    }
+    var sel = P.$('stream-flavour');
+    sel.innerHTML = '<option value="">All flavours (' + figures.length +
+        ')</option>' + order.map(function (key) {
+            return '<option value="' + GUI.esc(key) + '"' +
+                (key === P.stream.flavour ? ' selected' : '') + '>' +
+                GUI.esc(key) + ' (' + counts[key] + ')</option>';
+        }).join('');
+    sel.disabled = order.length === 0;
 };
 
 P.stream.lbItem = function (fig) {
@@ -3178,19 +4022,7 @@ P.stream.lbItem = function (fig) {
 };
 
 P.stream.removeCurrent = function () {
-    if (!P.stream.name) { return; }
-    GUI.confirm('Delete stream', 'Delete the streamed figures of <code>' +
-                GUI.esc(P.stream.name) + '</code>?', 'Delete')
-        .then(function (ok) {
-            if (!ok) { return; }
-            GUI.post('api/pogos/stream_remove', {names: [P.stream.name]})
-                .then(function (res) {
-                    GUI.toast(res.message, res.success ? 'ok' : 'bad');
-                    P.stream.name = null;
-                    P.stream.figures = [];
-                    P.stream.refresh();
-                }).catch(GUI.fail);
-        });
+    if (P.stream.name) { P.stream.remove([P.stream.name]); }
 };
 
 /* ==========================================================================
@@ -3206,16 +4038,14 @@ P.plots.init = function () {
         P.plots.render();
     };
     P.$('plots-size').value = GUI.recall('plots-size', 'medium');
-    P.$('plots-project').onchange = function () {
-        P.plots.select(this.value || null, null);
-    };
     P.$('plots-module').onchange = function () {
         P.plots.select(P.plots.sel.project, this.value || null);
     };
     P.plots.sel = GUI.recall('plots-sel', {project: null, module: null});
     setInterval(function () {
         if (GUI.currentTab === 'plots' && P.$('plots-auto').checked &&
-            !P.stream.active() && !document.hidden) { P.plots.refresh(); }
+            P.$('plotstab-disk').classList.contains('active') &&
+            !document.hidden) { P.plots.refresh(); }
     }, 15000);
 };
 
@@ -3265,39 +4095,23 @@ P.plots.select = function (project, module) {
 };
 
 P.plots.renderPickers = function (all, seen) {
-    // project dropdown, then the flavours (modules) of that project
-    var projects = P.plots.data.projects;
+    // the flavours (modules) of the open project
     var sel = P.plots.sel;
-    var proj = projects.filter(function (p) { return p.name === sel.project; })[0];
-    if (!proj && projects.length) {
-        // default: the project with the newest plot
-        var newest = all.slice().sort(function (a, b) {
-            return b.mtime - a.mtime; })[0];
-        proj = projects.filter(function (p) {
-            return newest && p.name === newest.project; })[0] || projects[0];
-        sel.project = proj.name;
-        sel.module = null;
-    }
-    if (proj && sel.module && !proj.modules.some(function (m) {
-        return m.name === sel.module; })) { sel.module = null; }
+    var proj = P.plots.data.projects.filter(function (p) {
+        return p.name === sel.project; })[0];
+    if (sel.module && !(proj && proj.modules.some(function (m) {
+        return m.name === sel.module; }))) { sel.module = null; }
     var label = function (items) {
         var fresh = items.filter(function (i) { return i.mtime > seen; })
             .length;
         return ' (' + items.length + (fresh ? ', ' + fresh + ' new' : '') +
             ')';
     };
-    var psel = P.$('plots-project');
-    psel.innerHTML = projects.length ? projects.map(function (p) {
-        return '<option value="' + GUI.esc(p.name) + '"' + (proj &&
-            p.name === proj.name ? ' selected' : '') + '>' +
-            GUI.esc(p.name) + label(all.filter(function (i) {
-                return i.project === p.name; })) + '</option>';
-    }).join('') : '<option value="">(no projects with plots)</option>';
     var msel = P.$('plots-module');
     var mods = proj ? proj.modules : [];
-    msel.innerHTML = '<option value="">All flavours' + (proj ? label(
-        all.filter(function (i) { return i.project === proj.name; })) :
-        '') + '</option>' + mods.map(function (m) {
+    msel.innerHTML = '<option value="">All flavours' + label(
+        all.filter(function (i) { return i.project === sel.project; })) +
+        '</option>' + mods.map(function (m) {
             return '<option value="' + GUI.esc(m.name) + '"' +
                 (m.name === sel.module ? ' selected' : '') + '>' +
                 GUI.esc(m.name) + label(all.filter(function (i) {
@@ -3305,8 +4119,6 @@ P.plots.renderPickers = function (all, seen) {
                 })) + '</option>';
         }).join('');
     msel.disabled = mods.length === 0;
-    P.$('plots-pick-note').textContent = projects.length ? projects.length +
-        ' project(s) with plots' : '';
 };
 
 P.plots.render = function () {
@@ -3498,15 +4310,15 @@ P.files.openView = function (view) {
     if (view === 'projects') {
         P.files.root = null;
         P.files.project = null;
-        P.files.showView('projects', 'Projects data');
+        P.files.showView('projects', 'Project data');
         P.files.renderProjects();
     } else if (view === 'downloads') {
-        P.files.showView('downloads', 'Downloaded data');
+        P.files.showView('downloads', 'Downloaded source data');
         P.files.loadDownloads();
     } else if (view === 'yamls' && data) {
-        P.files.openRoot(data.yaml_dir, 'Yaml files');
+        P.files.openRoot(data.yaml_dir, 'Project setup yaml files');
     } else if (view === 'state' && data) {
-        P.files.openRoot(data.state_dir, 'GUI files');
+        P.files.openRoot(data.state_dir, 'GUI files (clean up only)');
     }
 };
 

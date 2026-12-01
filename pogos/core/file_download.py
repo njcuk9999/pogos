@@ -196,7 +196,14 @@ def download_files(params: ParamDict, yaml_file: Optional[str] = None,
                    demolocal=demolocal, demosymlink=demosymlink,
                    get_directory=module_directory,
                    download_dir=download_directory(params))
-    return file_sources.resolve_files(params, **rkwargs)
+    try:
+        return file_sources.resolve_files(params, **rkwargs)
+    except file_sources.FileSourceError as error:
+        # report as a normal POGOS error (outside the except block so the
+        #   network traceback is not chained onto it)
+        emsg = str(error)
+    WLOG(params, 'error', emsg)
+    return dict()
 
 
 def link_downloaded(params: ParamDict) -> None:

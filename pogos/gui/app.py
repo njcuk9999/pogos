@@ -196,6 +196,10 @@ class PogosGuiApp(webapp.GuiApp):
         # yaml input file probes (Run tab): path -> dict(stamp, result, lock)
         self.yaml_files_cache: Dict[str, Any] = dict()
         self.yaml_files_lock = threading.Lock()
+        # every task pogos_run_demos finds (Run all demos page, cached -
+        #   finding them takes ~20 s, the selection is applied per request)
+        self._alldemos_cache: Optional[List[Dict[str, Any]]] = None
+        self._alldemos_lock = threading.Lock()
         super().__init__()
         if path:
             result = self.set_path(path, create=False)
@@ -360,13 +364,14 @@ class PogosGuiApp(webapp.GuiApp):
         get('/api/pogos/projects', self.api_projects)
         get('/api/pogos/project_stats', self.api_project_stats)
         post('/api/pogos/project_delete', self.api_project_delete)
-        # the shared download cache (Files tab: Downloaded data)
+        # the shared download cache (Files tab: Downloaded source data)
         get('/api/pogos/downloads', self.api_downloads)
         post('/api/pogos/downloads_delete', self.api_downloads_delete)
         post('/api/pogos/downloads_reset', self.api_downloads_reset)
         get('/api/pogos/runs', self.api_runs)
         get('/api/pogos/run', self.api_run_detail)
         get('/api/pogos/run_log', self.api_run_log)
+        post('/api/pogos/run_action', self.api_run_action)
         post('/api/pogos/run_remove', self.api_run_remove)
         # run actions (Actions tab): reset records / stop all / retry
         post('/api/pogos/runs_reset', self.api_runs_reset)
@@ -375,6 +380,7 @@ class PogosGuiApp(webapp.GuiApp):
         # developer actions (Actions tab): set up + run every demo
         post('/api/pogos/alldemos_list', self.api_alldemos_list)
         post('/api/pogos/alldemos', self.api_alldemos)
+        post('/api/pogos/gui_reset', self.api_gui_reset)
         get('/api/pogos/streams', self.api_streams)
         get('/api/pogos/stream', self.api_stream)
         post('/api/pogos/stream_remove', self.api_stream_remove)
@@ -490,7 +496,10 @@ class PogosGuiApp(webapp.GuiApp):
         directory = os.path.join(layout.state_dir(self.path), STREAM_DIR,
                                  name)
         os.makedirs(directory, exist_ok=True)
-        meta = dict(yaml=yaml_path, started=time.time(), kind=kind)
+        # the project of the run (the Plots tab groups streams by project)
+        project = layout.yaml_summary(yaml_path).get('project')
+        meta = dict(yaml=yaml_path, started=time.time(), kind=kind,
+                    project=str(project) if project else None)
         with open(os.path.join(directory, 'meta.json'), 'w') as mfile:
             json.dump(meta, mfile)
         return {'MPLBACKEND': STREAM_BACKEND, STREAM_ENV: directory}
@@ -518,8 +527,13 @@ class PogosGuiApp(webapp.GuiApp):
         missing = self._need_path()
         if missing is not None:
             return missing
-        return webapp.Response.json(dict(runs=run_status.list_runs(
-            self.path)))
+        path = str(self.path)
+        runs = run_status.list_runs(path)
+        for run in runs:
+            record = self._run_process(run)
+            run['controllable'] = record is not None
+            run['process_id'] = record.get('id') if record else None
+        return webapp.Response.json(dict(runs=runs))
 
     def api_run_detail(self, request: webapp.Request) -> webapp.Response:
         """
@@ -632,6 +646,14 @@ class PogosGuiApp(webapp.GuiApp):
         data = webapp.get_process_data(proc_dir)
         ids = [row['id'] for row in data['processes']
                if row['status'] in ['running', 'pending']]
+        path = str(self.path)
+        stopped_runs = []
+        for run in run_status.list_runs(path):
+            if run['status'] not in ['running', 'pending', 'unknown']:
+                continue
+            record = self._run_process(run)
+            if record is not None and record.get('id') in ids:
+                stopped_runs.append(run)
         if request.arg('dry_run', False):
             message = 'Stop all dry run: would stop {0} process(es)'.format(
                 len(ids))
@@ -643,6 +665,9 @@ class PogosGuiApp(webapp.GuiApp):
             del self.retry_queue[:]
         result = webapp.action_process(proc_dir, 'stop', ids,
                                        artifact_roots=self.artifact_roots())
+        if result['success']:
+            for run in stopped_runs:
+                run_status.mark_stopped(path, run['id'])
         message = result['message'] + (' ({0} queued retry(s) dropped)'
                                        .format(dropped) if dropped else '')
         self.state.add_message(message, 'actions')
@@ -665,9 +690,10 @@ class PogosGuiApp(webapp.GuiApp):
         active = set()
         for run in runs:
             yaml_path = run.get('yaml')
-            if not yaml_path:
+            # only pogos_run records (not e.g. the pogos_run_demos one)
+            if not yaml_path or run.get('kind'):
                 continue
-            if run['status'] in ['running', 'unknown']:
+            if run['status'] in ['running', 'pending', 'unknown']:
                 active.add(yaml_path)
             # runs are newest first
             newest.setdefault(yaml_path, run)
@@ -706,9 +732,12 @@ class PogosGuiApp(webapp.GuiApp):
         if missing is not None:
             return missing
         candidates = self.retry_candidates()
-        batch = [item for item in candidates if item['batch'] is not None
-                 or item['slurm_job']]
-        local = [item for item in candidates if item not in batch]
+        batch_only = bool(request.arg('batch_only', False))
+        batch = candidates if batch_only else [
+            item for item in candidates if item['batch'] is not None
+            or item['slurm_job']]
+        local = [] if batch_only else [
+            item for item in candidates if item not in batch]
         names = [os.path.basename(item['yaml']) for item in candidates]
         if request.arg('dry_run', False):
             message = ('Retry dry run: would submit {0} Slurm job(s) and run '
@@ -776,6 +805,134 @@ class PogosGuiApp(webapp.GuiApp):
                                                              'local'))
         self._start('run', 'run', built, on_done=self._retry_next)
 
+    def _run_process(self, run: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """
+        Find the gui process record that owns one status run
+
+        :param run: dict, a parsed POGOS run status
+
+        :return: dict or None, the matching process registry record
+        """
+        proc_dir = self.proc_dir()
+        if proc_dir is None:
+            return None
+        run_job = str(run.get('slurm_job') or '')
+        run_pid = run.get('pid')
+        for record in gui_procs.load_all(proc_dir):
+            jobs = [str(job) for job in record.get('slurm_jobs') or []]
+            if run_job and run_job in jobs:
+                return record
+            if (run_pid is not None and record.get('pid') == run_pid and
+                    record.get('host') == run.get('host')):
+                return record
+        return None
+
+    def _queue_local_run(self, item: Dict[str, Any]) -> None:
+        """Queue one local restart until the Run console is available."""
+        with self.retry_lock:
+            self.retry_queue.append(item)
+
+        def start_when_idle() -> None:
+            # The stop call waits for the child to exit, but the worker that
+            # owns the Run console can take a moment to update its state.
+            for _ in range(100):
+                if not self.jobs.running('run'):
+                    self._retry_next()
+                    return
+                time.sleep(0.1)
+            self.state.add_message('Restart queued: the Run console is '
+                                   'still busy', 'run')
+            self.state.bump()
+
+        threading.Thread(target=start_when_idle, daemon=True,
+                         name='pogos-run-restart').start()
+
+    def api_run_action(self, request: webapp.Request) -> webapp.Response:
+        """
+        POST /api/pogos/run_action {id, action, batch_only}: stop,
+        restart or remove one Status record
+
+        Restart always runs only the selected yaml. By default a local
+        restart runs in the Run console; batch_only submits a fresh single
+        Slurm job with the selected run's template when one is known.
+
+        :param request: Request, the request
+
+        :return: Response, json dict(success, message)
+        """
+        missing = self._need_path()
+        if missing is not None:
+            return missing
+        path = str(self.path)
+        run = run_status.get_run(path, str(request.arg('id', '')))
+        if run is None:
+            return webapp.Response.error('unknown run', 404)
+        action = str(request.arg('action', ''))
+        active = run['status'] in ['running', 'pending', 'unknown']
+        if action == 'remove':
+            removed = run_status.remove_runs(path, [run['id']])
+            if not removed:
+                return webapp.Response.error('stop a running run before '
+                                             'removing it')
+            message = 'Removed run record: {0}'.format(run['yaml_name'])
+            self.state.add_message(message, 'processes')
+            self.state.bump()
+            return webapp.Response.json(dict(success=True, message=message,
+                                             removed=removed))
+        if action not in ['stop', 'restart']:
+            return webapp.Response.error('unknown run action: ' + action)
+        if active and run.get('kind'):
+            return webapp.Response.error('An active task of a larger run '
+                                         'must be controlled from Processes')
+        record = self._run_process(run)
+        if active and record is None:
+            return webapp.Response.error('This run was not started by this '
+                                         'gui, so it cannot be controlled')
+        if active:
+            if record is None:
+                return webapp.Response.error('No controllable process was '
+                                             'found for this run')
+            proc_dir = self.proc_dir()
+            if proc_dir is None:
+                return webapp.Response.error('no process directory set')
+            result = webapp.action_process(proc_dir, 'stop', [record['id']],
+                                           self.artifact_roots())
+            if not result['success']:
+                return webapp.Response.error(result['message'])
+            run_status.mark_stopped(path, run['id'])
+            if action == 'stop':
+                self.state.add_message(result['message'], 'actions')
+                self.state.bump()
+                return webapp.Response.json(result)
+        elif action == 'stop':
+            return webapp.Response.error('run is not active')
+        yaml_path = run.get('yaml')
+        if not yaml_path:
+            return webapp.Response.error('This run does not contain a '
+                                         'single restartable yaml')
+        if not os.path.isfile(str(yaml_path)):
+            return webapp.Response.error('yaml file no longer exists: {0}'
+                                         .format(yaml_path))
+        form = dict(yaml=yaml_path, accept_old=bool(run.get('accept_old')),
+                    stream_plots=True)
+        if bool(request.arg('batch_only', False)):
+            form.update(submit=True,
+                        template=(record or {}).get('template') or 'default')
+            result = self.batch_job(form)
+            if not result.get('success'):
+                return webapp.Response.error(result.get('message',
+                                                        'restart failed'))
+            return webapp.Response.json(dict(result, success=True,
+                                             message='Restarted once via '
+                                                     'batch: ' +
+                                                     run['yaml_name']))
+        self._queue_local_run(form)
+        message = 'Restarted once on this machine: {0}'.format(
+            run['yaml_name'])
+        self.state.add_message(message, 'run')
+        self.state.bump()
+        return webapp.Response.json(dict(success=True, message=message))
+
     def api_run_remove(self, request: webapp.Request) -> webapp.Response:
         """
         POST /api/pogos/run_remove {ids}: remove finished run records
@@ -828,10 +985,17 @@ class PogosGuiApp(webapp.GuiApp):
                     with open(index) as ifile:
                         count = sum(1 for _ in ifile)
                     newest = os.path.getmtime(index)
+                # older streams did not record their project: ask the yaml
+                project = meta.get('project')
+                if not project and meta.get('yaml'):
+                    project = layout.yaml_summary(
+                        str(meta['yaml'])).get('project')
                 streams.append(dict(name=name, count=count, newest=newest,
                                     yaml=meta.get('yaml'),
                                     started=meta.get('started'),
-                                    kind=meta.get('kind')))
+                                    kind=meta.get('kind'),
+                                    project=str(project) if project
+                                    else None))
         return webapp.Response.json(dict(streams=streams))
 
     def api_stream(self, request: webapp.Request) -> webapp.Response:
@@ -887,6 +1051,77 @@ class PogosGuiApp(webapp.GuiApp):
         paths = [os.path.join(self._stream_root(), name) for name in names]
         result = gui_files.delete_paths(paths, [self._stream_root()])
         return webapp.Response.json(result)
+
+    # -------------------------------------------------------------------------
+    # gui reset
+    # -------------------------------------------------------------------------
+    def busy_processes(self) -> List[str]:
+        """
+        Get what the gui still runs (gui jobs and registered processes that
+        are running / pending) - a gui reset waits for them
+
+        :return: list of str, labels of the busy jobs / processes
+        """
+        busy = [str(job.get('label') or channel)
+                for channel, job in list(self.jobs.jobs.items())
+                if job.get('running')]
+        proc_dir = self.proc_dir()
+        records = gui_procs.load_all(proc_dir) if proc_dir else []
+        jobs = [job for record in records
+                for job in record.get('slurm_jobs') or []]
+        slurm = gui_procs.slurm_states(jobs) if jobs else None
+        for record in records:
+            if gui_procs.proc_status(record, slurm) in ['running',
+                                                         'pending']:
+                busy.append(str(record.get('label') or record.get('id')))
+        return busy
+
+    def api_gui_reset(self, request: webapp.Request) -> webapp.Response:
+        """
+        POST /api/pogos/gui_reset {confirm}: forget everything the gui
+        made - delete {path}/pogos_gui (logs, run records, plot streams,
+        batch scripts, yaml backups, process registry) and clear the
+        in-memory activity / jobs / caches. The projects, downloads and
+        yaml files are kept. Refused while something is running.
+
+        :param request: Request, the request
+
+        :return: Response, json dict(success, message)
+        """
+        missing = self._need_path()
+        if missing is not None:
+            return missing
+        if str(request.arg('confirm', '')).strip().lower() != 'reset':
+            return webapp.Response.error('type RESET to confirm')
+        busy = self.busy_processes()
+        if busy:
+            return webapp.Response.error(
+                'still running (stop or wait for them first): ' +
+                ', '.join(busy[:10]) + (' ...' if len(busy) > 10 else ''))
+        state = layout.state_dir(self.path)
+        result = dict(success=True, message='nothing to delete')
+        if os.path.exists(state):
+            result = gui_files.delete_paths([state], [self.path])
+            if not result['success']:
+                return webapp.Response.json(result)
+        # the in-memory state (as if the gui was just started)
+        with self.jobs.lock:
+            self.jobs.jobs.clear()
+            self.jobs.processes.clear()
+        with self.state.lock:
+            self.state.messages.clear()
+            for history in self.state.activity_messages.values():
+                history.clear()
+        with self.retry_lock:
+            self.retry_queue.clear()
+        with self.yaml_files_lock:
+            self.yaml_files_cache.clear()
+        self.demo_cache.clear()
+        self.state.add_message('GUI reset: deleted ' + state, 'actions')
+        self.state.bump()
+        return webapp.Response.json(dict(
+            success=True, message='GUI reset - deleted ' + state +
+            ' (projects, downloads and yaml files kept)'))
 
     # -------------------------------------------------------------------------
     # path routes
@@ -1531,10 +1766,11 @@ class PogosGuiApp(webapp.GuiApp):
         """
         The pogos_run_demos arguments of the Developer form
 
-        :param form: dict(path, cores, only, exclude, setup_only, reset,
-                     all)
+        :param form: dict(path, cores, only, exclude, steps, full_chains,
+                     setup_only, reset, all)
                      - path defaults to the gui POGOS path, only / exclude
-                     are comma separated
+                     are comma separated, steps is a list of step names
+                     (empty = every step)
 
         :raises CommandError: for an invalid form
 
@@ -1555,6 +1791,12 @@ class PogosGuiApp(webapp.GuiApp):
             for item in str(form.get(key) or '').split(','):
                 if item.strip():
                     args.append('--{0}={1}'.format(key, item.strip()))
+        steps = [str(step).strip() for step in (form.get('steps') or [])
+                 if str(step).strip()]
+        if steps:
+            args.append('--steps={0}'.format(','.join(steps)))
+        if form.get('full_chains'):
+            args.append('--full_chains')
         if form.get('setup_only'):
             args.append('--setup_only')
         if form.get('reset'):
@@ -1563,46 +1805,98 @@ class PogosGuiApp(webapp.GuiApp):
             args.append('--all')
         return args
 
+    def _alldemos_stream_args(self, form: Dict[str, Any]) -> List[str]:
+        """
+        The plot streaming argument of an all-demos run (on unless the
+        Developer "stream plots" box is unticked)
+
+        :param form: dict, the Developer form
+
+        :return: list of str, [--stream_dir=...] or []
+        """
+        if not stream_plots(form):
+            return []
+        return ['--stream_dir={0}'.format(self._stream_root())]
+
+    def _alldemos_found(self, refresh: bool = False) -> List[Dict[str, Any]]:
+        """
+        Every demo task pogos_run_demos finds (no selection applied) -
+        found once (a slow subprocess, ~20 s) and cached until refresh
+
+        :param refresh: bool, find them again
+
+        :raises CommandError: if the listing fails
+
+        :return: list of dict, the tasks (see pogos_run_demos.find_tasks)
+        """
+        with self._alldemos_lock:
+            if self._alldemos_cache is not None and not refresh:
+                return self._alldemos_cache
+            cmd = [sys.executable, '-m', ALLDEMOS_MODULE, str(self.path),
+                   '--list', '--json', '--all']
+            env = dict(os.environ, PYTHONUNBUFFERED='1')
+            try:
+                output = subprocess.run(cmd, capture_output=True, text=True,
+                                        timeout=PROBE_TIMEOUT,
+                                        cwd=self.path,
+                                        stdin=subprocess.DEVNULL, env=env)
+            except (OSError, subprocess.SubprocessError) as error:
+                raise commands.CommandError(str(error))
+            prefix = 'POGOS_RUN_DEMOS: '
+            for line in reversed(output.stdout.splitlines()):
+                if line.startswith(prefix):
+                    tasks = json.loads(line[len(prefix):])['tasks']
+                    self._alldemos_cache = tasks
+                    return tasks
+            tail = (output.stdout + output.stderr).strip().splitlines()[-8:]
+            raise commands.CommandError('\n'.join(tail) or 'listing failed')
+
     def api_alldemos_list(self, request: webapp.Request) -> webapp.Response:
         """
-        POST /api/pogos/alldemos_list {form}: the tasks an all-demos run
-        would try (pogos_run_demos --list)
+        POST /api/pogos/alldemos_list {form, refresh}: the tasks an
+        all-demos run would try (as pogos_run_demos --list) - the demos
+        are found once (cached, refresh=true finds them again), the
+        selection of the form is applied with pogos_run_demos.select_tasks
 
         :param request: Request, the request
 
-        :return: Response, json dict(path, tasks, display)
+        :return: Response, json dict(path, include_all, nrun, steps,
+                 full_chains, tasks, display)
         """
+        # deferred: only needed here (light, no POGOS constants)
+        from pogos.tools import pogos_run_demos as run_demos
         missing = self._need_path()
         if missing is not None:
             return missing
+        form = request.arg('form', dict()) or {}
         try:
-            args = self._alldemos_args(request.arg('form', dict()) or {})
+            args = self._alldemos_args(form)
+            found = self._alldemos_found(bool(request.arg('refresh', False)))
         except commands.CommandError as error:
             return webapp.Response.error(str(error))
-        cmd = [sys.executable, '-m', ALLDEMOS_MODULE] + args + \
-            ['--list', '--json']
-        env = dict(os.environ, PYTHONUNBUFFERED='1')
-        try:
-            output = subprocess.run(cmd, capture_output=True, text=True,
-                                    timeout=PROBE_TIMEOUT, cwd=self.path,
-                                    stdin=subprocess.DEVNULL, env=env)
-        except (OSError, subprocess.SubprocessError) as error:
-            return webapp.Response.error(str(error))
-        prefix = 'POGOS_RUN_DEMOS: '
-        for line in reversed(output.stdout.splitlines()):
-            if line.startswith(prefix):
-                result = json.loads(line[len(prefix):])
-                result['display'] = shlex.join(['pogos_run_demos'] + args)
-                return webapp.Response.json(result)
-        tail = (output.stdout + output.stderr).strip().splitlines()[-8:]
-        return webapp.Response.error('\n'.join(tail) or 'listing failed')
+        found = [dict(task) for task in found]
+
+        def items(key: str) -> List[str]:
+            return run_demos.split_items([str(form.get(key) or '')])
+
+        steps = [str(step) for step in (form.get('steps') or [])]
+        tasks, to_run, _ = run_demos.select_tasks(
+            found, only=items('only'), exclude=items('exclude'), steps=steps,
+            full=bool(form.get('full_chains')),
+            include_all=bool(form.get('all')))
+        result = run_demos.list_json(tasks, to_run, path=args[0],
+                                     include_all=bool(form.get('all')),
+                                     steps=steps,
+                                     full=bool(form.get('full_chains')))
+        result['display'] = shlex.join(['pogos_run_demos'] + args)
+        return webapp.Response.json(result)
 
     def api_alldemos(self, request: webapp.Request) -> webapp.Response:
         """
         POST /api/pogos/alldemos {form, confirm}: set up and run every demo
-        (pogos_run_demos) - only after the user typed "alldemos". Every
-        task is recorded in the Processes tab (kind alldemo, pending until
-        it starts) and every run shows in the Run tab status.
+        (pogos_run_demos) - only after the user typed "alldemos". The
+        controller is the one process (kind alldemo); its tasks are
+        stages of its Status record (pending until they start).
 
         :param request: Request, the request
 
@@ -1620,8 +1914,11 @@ class PogosGuiApp(webapp.GuiApp):
         except commands.CommandError as error:
             return webapp.Response.error(str(error))
         # tasks go into this gui's process registry and Run tab
+        form = request.arg('form', dict()) or {}
         gui_args = ['--gui', '--registry={0}'.format(self.proc_dir()),
                     '--status_dir={0}'.format(run_status.run_dir(self.path))]
+        # plots streamed to this gui's Plots / Status tabs (as gui runs)
+        gui_args += self._alldemos_stream_args(form)
         built = dict(cmd=[sys.executable, '-m', ALLDEMOS_MODULE] + args +
                      gui_args,
                      display=shlex.join(['pogos_run_demos'] + args),

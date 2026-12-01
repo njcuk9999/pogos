@@ -15,9 +15,11 @@ separate tasks. Each task is:
        in {path}/downloads means each file is only fetched once)
     2. pogos_run of the yaml it created (plots off)
 
-The setups run one at a time (so two setups never download the same file
-at once); every finished setup goes straight into a pool of --cores
-parallel pogos_run processes. A failing task never stops the others.
+--cores tasks run at the same time; whenever one completes or fails the
+next pending task starts. Only the setups of one demo wait for each other
+(they download the same input files - the first downloads them, the next
+ones reuse the download cache); the scheduler starts tasks of other demos
+first. A failing task never stops the others.
 
 A task can only run if every selected step has input files: its main
 input comes from the step of the level just before it (e.g. SOSSISSE ->
@@ -26,9 +28,16 @@ server, or an existing absolute path). Tasks without them (e.g. SORBET on
 its own when the demo gives no light curve) are flagged by --list, listed
 in the summary as not run, and only tried with --all.
 
-Every task is recorded in the pogos_gui process registry (kind "alldemo")
-as "pending" first, so the Processes tab shows how many are left; a pending
-task stopped there is skipped, a running one is stopped.
+--steps limits the steps used (e.g. --steps=SOSSISSE,SORBET runs every
+combination of SOSSISSE and the SORBET steps only) and --full_chains keeps,
+per demo, only the longest combination(s) (SOSSISSE+SORBET, not SOSSISSE or
+SORBET on their own).
+
+Only this tool is recorded in the pogos_gui process registry (kind
+"alldemo" - stopping it stops every task). The Status tab ({path}/pogos_gui
+/run_status, or --status_dir) shows one record per task from the start
+(pending until it starts, then its Setup stage and the stages of its
+pogos_run) plus this tool's own record (one stage per task).
 
 Output (in {path}/run_demos/{YYYYMMDD-HHMMSS}/):
 
@@ -41,18 +50,20 @@ Usage:
     python -m pogos.tools.pogos_run_demos /path/to/pogos --cores=4
     python -m pogos.tools.pogos_run_demos /path/to/pogos --list
     python -m pogos.tools.pogos_run_demos /path/to/pogos --only=SOSS
+    python -m pogos.tools.pogos_run_demos /path/to/pogos \
+        --steps=SOSSISSE,SORBET --full_chains
 
 Created on 2026-11-27
 
 @author: cook
 """
 import argparse
-import concurrent.futures
 import json
 import os
 import re
 import shlex
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -60,13 +71,18 @@ import time
 from typing import Any, Dict, List, Optional
 
 from aperocore.gui import procs as gui_procs
+from aperocore.gui import slurm as gui_slurm
 
 # =============================================================================
 # Define variables
 # =============================================================================
 __NAME__ = 'pogos.tools.pogos_run_demos'
-# the process registry kind of every task (and of this tool)
+# the process registry kind of this tool (also on its Status record)
 KIND = 'alldemo'
+# the kind of the Status record of each task
+TASK_KIND = 'alldemo-task'
+# the first stage of every task record (pogos_run adds its stages after)
+SETUP_STAGE = ('Setup', 'pogos_setup')
 # directory (inside the POGOS path) holding every all-demos run
 RUN_DIR = 'run_demos'
 # local folders that would shadow the installed packages (see pogos_setup)
@@ -78,6 +94,9 @@ DROP_ENV = ['APEROCORE_GUI_JOB_LOG', 'APEROCORE_PLOT_STREAM_DIR',
 # the run progress (pogos.core.progress) log / status file variables
 ENV_RUN_LOG = 'POGOS_RUN_LOG'
 ENV_PROGRESS_FILE = 'POGOS_PROGRESS_FILE'
+# the matplotlib backend that streams figures to the gui (as gui runs)
+STREAM_BACKEND = 'module://aperocore.gui.mpl_stream'
+ENV_PLOT_STREAM = 'APEROCORE_PLOT_STREAM_DIR'
 # download modes passed to pogos_setup
 DOWNLOAD_MODES = ['now', 'run']
 # ANSI colour codes (stripped from the error summaries)
@@ -313,6 +332,78 @@ def filter_tasks(tasks: List[Dict[str, Any]], only: List[str],
     return out
 
 
+def split_items(values: List[str]) -> List[str]:
+    """
+    Flatten repeatable, comma separated arguments
+
+    :param values: list of str, e.g. ['SOSSISSE,SORBET', 'TSOVORE']
+
+    :return: list of str, e.g. ['SOSSISSE', 'SORBET', 'TSOVORE']
+    """
+    return [item.strip() for value in values for item in value.split(',')
+            if item.strip()]
+
+
+def step_matches(step: str, wanted: str) -> bool:
+    """
+    Whether a task step ("level:name") is one of the --steps
+
+    :param step: str, the task step, e.g. "Post-extraction:SORBET.WLCA"
+    :param wanted: str, a --steps item: the step name (SORBET.WLCA), its
+                   family (SORBET matches SORBET.WLCA and SORBET.SLCA) or
+                   "level:name" (case insensitive)
+
+    :return: bool, True if it matches
+    """
+    wanted = wanted.lower()
+    full = step.lower()
+    name = full.split(':', 1)[-1]
+    return wanted in (full, name) or name.startswith(wanted + '.')
+
+
+def filter_steps(tasks: List[Dict[str, Any]],
+                 steps: List[str]) -> List[Dict[str, Any]]:
+    """
+    Keep the tasks using only the --steps (every combination of them)
+
+    :param tasks: list of dict, see find_tasks
+    :param steps: list of str, the allowed steps (empty = all)
+
+    :return: list of dict, the kept tasks
+    """
+    if not steps:
+        return list(tasks)
+    return [task for task in tasks
+            if all(any(step_matches(step, item) for item in steps)
+                   for step in task['steps'])]
+
+
+def full_chains(tasks: List[Dict[str, Any]],
+                include_all: bool) -> List[Dict[str, Any]]:
+    """
+    Keep only the full chains: for each demo (instrument mode + demo key)
+    drop every task whose steps are part of a longer task of that demo
+    that would run - e.g. SOSSISSE+SORBET is kept, SOSSISSE and SORBET on
+    their own are dropped (a demo without SORBET still runs SOSSISSE)
+
+    :param tasks: list of dict, see find_tasks
+    :param include_all: bool, tasks without input files run too (--all)
+
+    :return: list of dict, the kept tasks
+    """
+    runs = [task for task in tasks if include_all or task['runnable']]
+    out = []
+    for task in tasks:
+        steps = set(task['steps'])
+        longer = [other for other in runs if other is not task and
+                  other['instmode'] == task['instmode'] and
+                  other['demo'] == task['demo'] and
+                  steps < set(other['steps'])]
+        if not longer:
+            out.append(task)
+    return out
+
+
 def error_lines(log_path: str, offset: int) -> List[str]:
     """
     The error lines of one stage of a task log
@@ -344,10 +435,74 @@ def error_lines(log_path: str, offset: int) -> List[str]:
 
 
 # =============================================================================
+# Define the status record
+# =============================================================================
+class StatusRecord:
+    """
+    The Status tab record of this tool: a run status file in the format of
+    pogos.core.progress (read by pogos.gui.status) with one stage per task
+    (level = instrument mode, flavour = demo id) and the steps Setup / Run
+    - stages stay pending until their task starts
+    """
+
+    def __init__(self, path: Optional[str]):
+        self.path = path
+        self.lock = threading.Lock()
+        if path is not None:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+
+    def write(self, event: str, **fields: Any) -> None:
+        """Append one event (never raises)"""
+        if self.path is None:
+            return
+        record = dict(event=event, time=time.time(), **fields)
+        with self.lock:
+            try:
+                with open(self.path, 'a') as sfile:
+                    sfile.write(json.dumps(record, default=str) + '\n')
+            except OSError:
+                return
+
+    @staticmethod
+    def stage(task: Dict[str, Any]) -> Dict[str, str]:
+        """The stage (level / flavour) of a task"""
+        return dict(level=task['instmode'], flavour=task['name'])
+
+    def start(self, runner: 'DemoRunner') -> None:
+        """Write run_start: every task is a (pending) stage"""
+        plan = [dict(name='Setup', desc='pogos_setup: create the yaml and '
+                                        'download the input files',
+                     children=[]),
+                dict(name='Run', desc='pogos_run of the yaml (the run has '
+                                      'its own record in the Status tab)',
+                     children=[])]
+        steps = [[task['instmode'], task['name']] for task in runner.tasks]
+        plans = [dict(self.stage(task), plan=plan) for task in runner.tasks]
+        self.write('run_start', yaml=os.path.join(runner.out_dir,
+                                                  'summary.txt'),
+                   project='pogos_run_demos', kind=KIND,
+                   instmode='all demos ({0} tasks, {1} cores)'.format(
+                       len(runner.tasks), runner.args.cores),
+                   steps=steps, plans=plans, pid=os.getpid(),
+                   host=socket.gethostname(), log=runner.log.path,
+                   argv=' '.join(sys.argv))
+
+    def step(self, task: Dict[str, Any], event: str, name: str,
+             **fields: Any) -> None:
+        """Write a step event of a task (step_start / step_end / ...)"""
+        self.write(event, path=[name], **dict(self.stage(task), **fields))
+
+
+# =============================================================================
 # Define the runner
 # =============================================================================
 class DemoRunner:
-    """Set up and run every task (setups serial, runs in parallel)"""
+    """
+    Set up and run every task: --cores workers each take the next pending
+    task through pogos_setup + pogos_run, so --cores tasks always run (the
+    next one starts as soon as one completes or fails). Two setups of the
+    same demo never overlap (shared input files); runs are never held up.
+    """
 
     def __init__(self, args: argparse.Namespace, tasks: List[Dict[str, Any]],
                  out_dir: str, log: Logger,
@@ -362,12 +517,22 @@ class DemoRunner:
         self.registry = args.registry
         # re-entrant: the stop signal handler runs in the main thread
         self.lock = threading.RLock()
+        # one lock per demo: two setups of the same demo never run at once
+        #   (they download the same input files); runs are never held up
+        self.setup_locks: Dict[Any, threading.Lock] = dict()
         self.stopping = threading.Event()
         # running child processes (pid -> Popen)
         self.children: Dict[int, subprocess.Popen] = dict()
         self.started = time.time()
         self.finished: Optional[float] = None
         self.manager_id: Optional[str] = None
+        # the Status tab record (run status directory of the gui / path)
+        status_dir = args.status_dir or os.path.join(
+            self.path, 'pogos_gui', 'run_status')
+        self.status_dir = status_dir
+        self.status = StatusRecord(os.path.join(
+            status_dir, '{0}-pogos_run_demos-{1}.jsonl'.format(
+                time.strftime('%Y%m%d-%H%M%S'), os.getpid())))
         # the environment of every task process
         env = dict(os.environ)
         for key in DROP_ENV:
@@ -376,63 +541,19 @@ class DemoRunner:
         self.env = env
 
     # -------------------------------------------------------------------------
-    # registry
+    # registry (one record: this tool)
     # -------------------------------------------------------------------------
-    def _record(self, task: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        """The registry record of a task (None without a registry)"""
-        if self.registry is None or task.get('proc_id') is None:
-            return None
-        return gui_procs.load(self.registry, task['proc_id'])
-
-    def _cancelled(self, task: Dict[str, Any]) -> bool:
-        """True if the task was stopped (Processes tab) or we are stopping"""
-        if self.stopping.is_set():
-            return True
-        record = self._record(task)
-        return bool(record and record.get('stopped'))
-
-    def _update(self, task: Dict[str, Any], **fields: Any) -> None:
-        """Update the registry record of a task (never if it was stopped)"""
-        if self.registry is None or task.get('proc_id') is None:
-            return
-        record = self._record(task)
-        if record is not None and record.get('finished'):
-            return
-        gui_procs.update(self.registry, task['proc_id'], **fields)
-
-    def _finish(self, task: Dict[str, Any], returncode: int,
-                stopped: bool = False) -> None:
-        """Mark the registry record of a task finished"""
-        if self.registry is None or task.get('proc_id') is None:
-            return
-        record = self._record(task)
-        if record is not None and record.get('finished'):
-            return
-        gui_procs.finish(self.registry, task['proc_id'], returncode,
-                         stopped=stopped)
-
     def register(self) -> None:
-        """Record this tool and every task (pending) in the registry"""
-        if self.registry is None:
+        """Record this tool in the process registry (not when the gui
+        started it - the gui records it itself)"""
+        if self.registry is None or self.args.gui:
             return
         os.makedirs(self.registry, exist_ok=True)
-        ntask = len(self.tasks)
-        owner = 'gui' if self.args.gui else 'cli'
-        if not self.args.gui:
-            # (a gui started run is already recorded by the gui)
-            label = 'all demos: {0} tasks in {1} ({2} cores)'.format(
-                ntask, self.path, self.args.cores)
-            self.manager_id = gui_procs.register(
-                self.registry, KIND, label, cmd=shlex.join(sys.argv),
-                pid=os.getpid(), owner=owner,
-                log_paths=[self.log.path])
-        for task in self.tasks:
-            label = '[{0}/{1}] {2}'.format(task['index'], ntask,
-                                          task['name'])
-            task['proc_id'] = gui_procs.register(
-                self.registry, KIND, label, cmd='pogos_setup + pogos_run',
-                owner=owner, log_paths=[task['log']],
-                queued_by=os.getpid())
+        label = 'pogos_run_demos: {0} tasks in {1} ({2} cores)'.format(
+            len(self.tasks), self.path, self.args.cores)
+        self.manager_id = gui_procs.register(
+            self.registry, KIND, label, cmd=shlex.join(sys.argv),
+            pid=os.getpid(), owner='cli', log_paths=[self.log.path])
 
     # -------------------------------------------------------------------------
     # commands
@@ -451,9 +572,34 @@ class DemoRunner:
         return commands.setup_command(self.path, form)
 
     def run_cmd(self, task: Dict[str, Any]) -> Dict[str, Any]:
-        """The pogos_run command of a task"""
+        """The pogos_run command of a task (plots on only when they are
+        streamed to the gui)"""
         from pogos.gui import commands
-        return commands.run_command(task['yaml'], show_plots=False)
+        return commands.run_command(task['yaml'],
+                                    show_plots=bool(self.args.stream_dir))
+
+    def stream_env(self, task: Dict[str, Any]) -> Dict[str, str]:
+        """
+        The plot environment of a run: figures streamed to the gui (Plots /
+        Status tabs - one folder per run, as gui runs) with --stream_dir,
+        else no plots at all (Agg)
+
+        :param task: dict, the task
+
+        :return: dict, the environment variables
+        """
+        if not self.args.stream_dir:
+            return dict(MPLBACKEND='Agg')
+        name = '{0}-{1}'.format(time.strftime('%Y%m%d-%H%M%S'),
+                                gui_slurm.sanitize_template_name(
+                                    task['name']))
+        directory = os.path.join(self.args.stream_dir, name)
+        os.makedirs(directory, exist_ok=True)
+        meta = dict(yaml=task['yaml'], started=time.time(), kind=KIND)
+        with open(os.path.join(directory, 'meta.json'), 'w') as mfile:
+            json.dump(meta, mfile)
+        task['plot_stream'] = directory
+        return {'MPLBACKEND': STREAM_BACKEND, ENV_PLOT_STREAM: directory}
 
     def reset_cmd(self, task: Dict[str, Any]) -> Dict[str, Any]:
         """The pogos_reset command of a task"""
@@ -481,7 +627,7 @@ class DemoRunner:
             logfile.flush()
             task[stage + '_offset'] = logfile.tell()
             stdin = subprocess.PIPE if stdin_text else subprocess.DEVNULL
-            # own session: a stop of this task (Processes tab) only stops it
+            # own session: a stop kills the whole command (and children)
             process = subprocess.Popen(built['cmd'], stdout=logfile,
                                        stderr=subprocess.STDOUT, stdin=stdin,
                                        cwd=self.path, env=full_env,
@@ -490,8 +636,6 @@ class DemoRunner:
                 self.children[process.pid] = process
             if self.stopping.is_set():
                 self._kill(process)
-            self._update(task, pid=process.pid,
-                         cmd=built['display'])
             if stdin_text and process.stdin is not None:
                 try:
                     process.stdin.write(stdin_text.encode())
@@ -527,115 +671,247 @@ class DemoRunner:
         except subprocess.TimeoutExpired:
             self._signal(process, signal.SIGKILL)
 
-    def _fail(self, task: Dict[str, Any], stage: str,
-              returncode: int) -> None:
-        """Record a failed (or stopped) stage"""
-        record = self._record(task)
-        stopped = bool(record and record.get('stopped')) or \
-            self.stopping.is_set()
-        if stopped:
+    def _fail(self, task: Dict[str, Any], stage: str, returncode: int,
+              message: Optional[str] = None) -> None:
+        """Record a failed (or stopped) stage of a task"""
+        if self.stopping.is_set() and message is None:
             task['status'] = 'stopped'
             task['error'] = ['stopped during {0}'.format(stage)]
         else:
             task['status'] = 'failed'
             task['failed_stage'] = stage
-            reason = 'timed out' if task.get('timeout') else \
-                'exit code {0}'.format(returncode)
-            task['error'] = ['{0} failed ({1})'.format(stage, reason)] + \
-                error_lines(task['log'], task.get(stage + '_offset', 0))
+            if message is not None:
+                task['error'] = [message]
+            else:
+                reason = 'timed out' if task.get('timeout') else \
+                    'exit code {0}'.format(returncode)
+                task['error'] = ['{0} failed ({1})'.format(stage, reason)] + \
+                    error_lines(task['log'], task.get(stage + '_offset', 0))
         task['returncode'] = returncode
-        self._finish(task, returncode if returncode != 0 else 1,
-                     stopped=stopped)
+
+    def _step_end(self, task: Dict[str, Any], name: str, ok: bool) -> None:
+        """Close a Setup / Run step in the Status record"""
+        if ok:
+            self.status.step(task, 'step_end', name, status='complete')
+        else:
+            self.status.step(task, 'step_end', name, status=(
+                'stopped' if task['status'] == 'stopped' else 'failed'),
+                error=(task.get('error') or [''])[0])
+
+    def _setup_lock(self, task: Dict[str, Any]) -> threading.Lock:
+        """The setup lock of the demo of a task"""
+        key = (task['instmode'], task['demo'])
+        with self.lock:
+            return self.setup_locks.setdefault(key, threading.Lock())
 
     def do_setup(self, task: Dict[str, Any]) -> bool:
-        """Set up one task (main thread). True if its run can start"""
-        if self._cancelled(task):
-            task['status'] = 'skipped'
-            task['error'] = ['stopped before it started']
-            self._finish(task, -15, stopped=True)
-            return False
-        task['status'] = 'setup'
+        """Set up one task (holding its demo's setup lock). True if its
+        run can start"""
+        record = task['record']
+        stage = dict(level=SETUP_STAGE[0], flavour=SETUP_STAGE[1])
+        record.write('stage_start', **stage)
+        lock = self._setup_lock(task)
+        # another task of this demo is setting up (downloading): wait
+        if not lock.acquire(blocking=False):
+            self.log('[{0}/{1}] waiting  {2} (data of this demo is being '
+                     'set up)'.format(task['index'], len(self.tasks),
+                                      task['name']))
+            record.write('step_start', path=['Wait for the demo data'],
+                         **stage)
+            while not lock.acquire(timeout=1):
+                if self.stopping.is_set():
+                    record.write('step_end', path=['Wait for the demo data'],
+                                 status='stopped', **stage)
+                    self._fail(task, 'setup', -15)
+                    record.write('stage_end', status='stopped', **stage)
+                    return False
+            record.write('step_end', path=['Wait for the demo data'],
+                         status='complete', **stage)
+        try:
+            ok = self._do_setup(task)
+        finally:
+            lock.release()
+        record.write('stage_end', status='complete' if ok else (
+            'stopped' if task['status'] == 'stopped' else 'failed'),
+            error=None if ok else (task.get('error') or [None])[0],
+            **stage)
+        return ok
+
+    def _do_setup(self, task: Dict[str, Any]) -> bool:
+        """Run pogos_setup (+ pogos_reset) of one task"""
         start = time.time()
-        task['start'] = start
+        self.log('[{0}/{1}] setup    {2}'.format(
+            task['index'], len(self.tasks), task['name']))
+        self.status.step(task, 'step_start', 'Setup')
+        task['record'].write('step_start', path=['pogos_setup'],
+                             level=SETUP_STAGE[0], flavour=SETUP_STAGE[1])
+        ok = False
         try:
             built = self.setup_cmd(task)
             task['yaml'] = built['yaml_file']
             existed = os.path.exists(task['yaml'])
-            self.log('[{0}/{1}] setup   {2}'.format(
-                task['index'], len(self.tasks), task['name']))
             returncode = self._execute(task, 'setup', built)
-            if returncode == 0 and self.args.reset and existed:
+            if returncode != 0:
+                self._fail(task, 'setup', returncode)
+            elif not os.path.isfile(task['yaml']):
+                self._fail(task, 'setup', 1, 'setup did not create '
+                                             '{0}'.format(task['yaml']))
+            elif self.args.reset and existed:
                 # earlier outputs of this demo (pogos_reset asks Y/N)
                 returncode = self._execute(task, 'reset',
                                            self.reset_cmd(task),
                                            stdin_text='Y\n')
                 if returncode != 0:
-                    task['setup_time'] = time.time() - start
                     self._fail(task, 'reset', returncode)
-                    return False
+                else:
+                    ok = True
+            else:
+                ok = True
         except Exception as error:
-            task['setup_time'] = time.time() - start
-            task['status'] = 'failed'
-            task['failed_stage'] = 'setup'
-            task['error'] = ['setup could not start: {0}'.format(error)]
-            self._finish(task, 1)
-            return False
+            self._fail(task, 'setup', 1,
+                       'setup could not start: {0}'.format(error))
         task['setup_time'] = time.time() - start
-        if returncode != 0:
-            self._fail(task, 'setup', returncode)
-            return False
-        if not os.path.isfile(task['yaml']):
-            task['status'] = 'failed'
-            task['failed_stage'] = 'setup'
-            task['error'] = ['setup did not create {0}'.format(task['yaml'])]
-            self._finish(task, 1)
-            return False
-        if self.args.setup_only:
-            task['status'] = 'complete'
-            self._finish(task, 0)
-            return False
-        # waiting for a run slot (pending again in the Processes tab)
-        task['status'] = 'queued'
-        task['queued'] = time.time()
-        self._update(task, pid=None)
-        return True
+        self._step_end(task, 'Setup', ok)
+        task['record'].write('step_end', path=['pogos_setup'],
+                             level=SETUP_STAGE[0], flavour=SETUP_STAGE[1],
+                             status='complete' if ok else 'failed',
+                             error=None if ok else
+                             (task.get('error') or [None])[0])
+        return ok
 
     def do_run(self, task: Dict[str, Any]) -> None:
-        """Run one task (worker thread)"""
+        """Run one task (after its setup)"""
+        start = time.time()
+        self.log('[{0}/{1}] run      {2}'.format(
+            task['index'], len(self.tasks), task['name']))
+        # pogos_run continues the task's own Status record
+        run_file = task['record'].path
+        task['run_record'] = os.path.basename(run_file)[:-len('.jsonl')]
+        self.status.step(task, 'step_start', 'Run')
+        self.status.step(task, 'step_advance', 'Run',
+                         detail='run record: ' + task['run_record'])
+        ok = False
         try:
-            if self._cancelled(task):
-                task['status'] = 'stopped'
-                task['error'] = ['stopped before its run started']
-                self._finish(task, -15, stopped=True)
-                return
-            task['status'] = 'running'
-            start = time.time()
-            task['wait_time'] = start - task.get('queued', start)
-            self.log('[{0}/{1}] run     {2}'.format(
-                task['index'], len(self.tasks), task['name']))
-            env = {ENV_RUN_LOG: task['log']}
-            if self.args.status_dir:
-                # the run shows in the Run tab of the gui that started us
-                os.makedirs(self.args.status_dir, exist_ok=True)
-                env[ENV_PROGRESS_FILE] = os.path.join(
-                    self.args.status_dir, '{0}-{1}.jsonl'.format(
-                        time.strftime('%Y%m%d-%H%M%S'),
-                        safe_name(task['name'])))
+            env = {ENV_RUN_LOG: task['log'], ENV_PROGRESS_FILE: run_file}
+            env.update(self.stream_env(task))
             returncode = self._execute(task, 'run', self.run_cmd(task),
                                        env=env)
-            task['run_time'] = time.time() - start
             if returncode != 0:
                 self._fail(task, 'run', returncode)
             else:
-                task['status'] = 'complete'
-                task['returncode'] = 0
-                self._finish(task, 0)
+                ok = True
         except Exception as error:
-            task['status'] = 'failed'
-            task['failed_stage'] = 'run'
-            task['error'] = ['run could not start: {0}'.format(error)]
-            self._finish(task, 1)
+            self._fail(task, 'run', 1,
+                       'run could not start: {0}'.format(error))
+        task['run_time'] = time.time() - start
+        self._step_end(task, 'Run', ok)
+        if ok:
+            task['status'] = 'complete'
+            task['returncode'] = 0
+
+    def do_task(self, task: Dict[str, Any]) -> None:
+        """Set up and run one task (worker thread, its demo is busy)"""
+        task['start'] = time.time()
+        task['wait_time'] = task['start'] - self.started
+        self.status.write('stage_start', **self.status.stage(task))
+        try:
+            ok = self.do_setup(task)
+            if ok and self.args.setup_only:
+                task['status'] = 'complete'
+            elif ok:
+                task['status'] = 'running'
+                self.do_run(task)
         finally:
+            self.close_record(task)
+        status = task['status']
+        self.status.write('stage_end', status=status,
+                          error=(task.get('error') or [None])[0],
+                          **self.status.stage(task))
+
+    def next_task(self) -> Optional[Dict[str, Any]]:
+        """
+        The next task to start: the first pending task whose demo is not
+        being set up right now, else the first pending task (it waits for
+        that setup - its data - before its own setup)
+
+        :return: dict or None (nothing left / stopping)
+        """
+        with self.lock:
+            if self.stopping.is_set():
+                return None
+            pending = [task for task in self.tasks
+                       if task['status'] == 'pending']
+            if not pending:
+                return None
+            task = pending[0]
+            for candidate in pending:
+                if not self._setup_lock(candidate).locked():
+                    task = candidate
+                    break
+            task['status'] = 'setup'
+            return task
+
+    def open_records(self) -> None:
+        """Write the Status record of every task (pending)"""
+        stamp = time.strftime('%Y%m%d-%H%M%S')
+        plan = [dict(level=SETUP_STAGE[0], flavour=SETUP_STAGE[1], plan=[
+            dict(name='pogos_setup', desc='Create the yaml and download '
+                                          'the input files', children=[])])]
+        for task in self.tasks:
+            record = StatusRecord(os.path.join(
+                self.status_dir, '{0}-{1:02d}-{2}.jsonl'.format(
+                    stamp, task['index'], safe_name(task['name']))))
+            task['record'] = record
+            yaml_file = os.path.join(self.path, 'yamls',
+                                     task['name'] + '.yaml')
+            record.write('run_start', yaml=yaml_file, project=task['name'],
+                         instmode=task['instmode'], kind=TASK_KIND,
+                         queued=True, steps=[list(SETUP_STAGE)],
+                         plans=plan, pid=os.getpid(),
+                         host=socket.gethostname(), log=task['log'],
+                         controller=os.path.basename(self.status.path),
+                         argv='pogos_run_demos task {0}/{1}'.format(
+                             task['index'], len(self.tasks)))
+
+    def close_record(self, task: Dict[str, Any]) -> None:
+        """End the Status record of a task if its pogos_run did not"""
+        record = task.get('record')
+        if record is None:
+            return
+        last = None
+        try:
+            with open(record.path, 'rb') as rfile:
+                rfile.seek(max(0, os.path.getsize(record.path) - 65536))
+                lines = rfile.read().decode('utf-8', 'replace').splitlines()
+            for line in reversed(lines):
+                if line.strip():
+                    last = json.loads(line).get('event')
+                    break
+        except (OSError, ValueError):
+            last = None
+        if last == 'run_end':
+            return
+        if task['status'] == 'complete':
+            record.write('run_end', status='complete')
+        elif task['status'] in ['stopped', 'skipped'] or \
+                self.stopping.is_set():
+            record.write('run_end', status='failed',
+                         error='stopped (signal 15)')
+        else:
+            record.write('run_end', status='failed',
+                         error=(task.get('error') or ['failed'])[0])
+
+    def worker(self) -> None:
+        """One of the --cores workers: run tasks until none are left"""
+        while True:
+            task = self.next_task()
+            if task is None:
+                return
+            try:
+                self.do_task(task)
+            except Exception as error:
+                task['status'] = 'failed'
+                task['error'] = ['pogos_run_demos error: {0}'.format(error)]
             self.task_done(task)
 
     def task_done(self, task: Dict[str, Any]) -> None:
@@ -675,25 +951,43 @@ class DemoRunner:
         """Set up and run every task. Returns the number of failures"""
         self.register()
         cores = max(1, int(self.args.cores))
-        self.log('{0} tasks, {1} parallel run(s), output: {2}'.format(
+        self.log('{0} tasks, {1} at a time, output: {2}'.format(
             len(self.tasks), cores, self.out_dir))
+        self.log('Status record: {0}'.format(self.status.path))
         if self.not_run:
             self.log('{0} demo(s) not run - no input files: {1}'.format(
                 len(self.not_run), ', '.join(task['name']
                                              for task in self.not_run)))
+        self.status.start(self)
+        self.open_records()
         self.write_summary()
-        futures = []
-        with concurrent.futures.ThreadPoolExecutor(
-                max_workers=cores, thread_name_prefix='demo') as pool:
-            for task in self.tasks:
-                if self.do_setup(task):
-                    futures.append(pool.submit(self.do_run, task))
-                else:
-                    self.task_done(task)
-            concurrent.futures.wait(futures)
+        workers = [threading.Thread(target=self.worker, daemon=True,
+                                    name='demo-{0}'.format(number))
+                   for number in range(min(cores, len(self.tasks)))]
+        for thread in workers:
+            thread.start()
+        # (join with a timeout so the stop signal handler can run)
+        while any(thread.is_alive() for thread in workers):
+            for thread in workers:
+                thread.join(timeout=0.5)
+        # tasks never started (stopped)
+        for task in self.tasks:
+            if task['status'] == 'pending':
+                task['status'] = 'skipped'
+                task['error'] = ['not started (stopped)']
+                self.close_record(task)
         self.finished = time.time()
         self.write_summary()
         nfail = len([t for t in self.tasks if t['status'] != 'complete'])
+        if self.stopping.is_set():
+            self.status.write('run_end', status='failed',
+                              error='stopped (signal 15)')
+        elif nfail:
+            self.status.write('run_end', status='failed',
+                              error='{0} of {1} demos did not complete'
+                              .format(nfail, len(self.tasks)))
+        else:
+            self.status.write('run_end', status='complete')
         if self.manager_id is not None:
             gui_procs.finish(self.registry, self.manager_id,
                              0 if nfail == 0 else 1,
@@ -773,7 +1067,8 @@ class DemoRunner:
             keys = ['index', 'name', 'instmode', 'demo', 'steps', 'title',
                     'status', 'failed_stage', 'returncode', 'yaml', 'log',
                     'setup_time', 'wait_time', 'run_time', 'total_time',
-                    'start', 'end', 'error', 'runnable', 'problems']
+                    'start', 'end', 'error', 'runnable', 'problems',
+                    'run_record']
             data = dict(path=self.path, out_dir=self.out_dir,
                         cores=self.args.cores, started=self.started,
                         finished=self.finished,
@@ -795,6 +1090,51 @@ class DemoRunner:
                 print('Could not write the summary: {0}'.format(error))
 
 
+def select_tasks(tasks: List[Dict[str, Any]], only: List[str],
+                 exclude: List[str], steps: List[str], full: bool,
+                 include_all: bool) -> tuple:
+    """
+    Apply the selection options to the tasks found (find_tasks) - the
+    same for the command line and the pogos_gui list
+
+    :param tasks: list of dict, see find_tasks
+    :param only: list of str, --only
+    :param exclude: list of str, --exclude
+    :param steps: list of str, --steps (comma separated items allowed)
+    :param full: bool, --full_chains
+    :param include_all: bool, --all
+
+    :return: tuple (tasks, to_run, not_run) - the selected tasks, those
+             that run and those not run (no input files, without --all)
+    """
+    tasks = filter_tasks(tasks, only, exclude)
+    tasks = filter_steps(tasks, split_items(steps))
+    if full:
+        tasks = full_chains(tasks, include_all)
+    # tasks without input files are not run (unless --all)
+    not_run = [] if include_all else [task for task in tasks
+                                      if not task['runnable']]
+    to_run = [task for task in tasks if task not in not_run]
+    return tasks, to_run, not_run
+
+
+def list_json(tasks: List[Dict[str, Any]], to_run: List[Dict[str, Any]],
+              path: str, include_all: bool, steps: List[str],
+              full: bool) -> Dict[str, Any]:
+    """
+    The --list --json result
+
+    :return: dict(path, include_all, nrun, steps, full_chains, tasks) -
+             tasks keep the find_tasks keys (no runner state)
+    """
+    keys = ['name', 'instmode', 'demo', 'title', 'steps', 'selection',
+            'runnable', 'problems']
+    return dict(path=path, include_all=include_all, nrun=len(to_run),
+                steps=split_items(steps), full_chains=full,
+                tasks=[{key: task.get(key) for key in keys}
+                       for task in tasks])
+
+
 # =============================================================================
 # Define main functions
 # =============================================================================
@@ -809,14 +1149,27 @@ def get_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
                                      'demos are set up in (created if '
                                      'needed)')
     parser.add_argument('--cores', type=int, default=1,
-                        help='Number of demos run in parallel (default 1). '
-                             'Setups always run one at a time.')
+                        help='Number of tasks run at the same time '
+                             '(default 1) - the next one starts when one '
+                             'completes or fails')
     parser.add_argument('--only', action='append', default=[],
                         help='Only tasks matching this text (demo id, '
                              'instrument mode, demo key or step - case '
                              'insensitive, repeatable)')
     parser.add_argument('--exclude', action='append', default=[],
                         help='Skip tasks matching this text (repeatable)')
+    parser.add_argument('--steps', action='append', default=[],
+                        help='Only use these reduction steps (comma '
+                             'separated, repeatable): every combination of '
+                             'them is run, tasks with any other step are '
+                             'skipped. A family matches all its steps '
+                             '(SORBET = SORBET.WLCA + SORBET.SLCA). '
+                             'Default: every step')
+    parser.add_argument('--full_chains', action='store_true',
+                        help='Only the full chains: per demo only the '
+                             'longest step combination(s) (e.g. '
+                             'SOSSISSE+SORBET, not SOSSISSE or SORBET on '
+                             'their own)')
     parser.add_argument('--list', action='store_true',
                         help='List the tasks and exit')
     parser.add_argument('--all', action='store_true',
@@ -843,12 +1196,19 @@ def get_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument('--timeout', type=float, default=0,
                         help='Stop a setup / run after this many seconds '
                              '(0 = never, default)')
+    parser.add_argument('--stream_dir', default=None,
+                        help='Stream the plots of every run to pogos_gui: '
+                             'one folder per run in this directory (the '
+                             'gui uses {path}/pogos_gui/plot_stream). '
+                             'Default: no plots')
     parser.add_argument('--registry', default=None,
-                        help='Process registry directory (default: '
-                             '{path}/pogos_gui/gui_processes, so pogos_gui '
-                             'on this path shows the tasks)')
+                        help='Process registry directory this tool is '
+                             'recorded in (default: {path}/pogos_gui/'
+                             'gui_processes, so pogos_gui on this path '
+                             'shows it)')
     parser.add_argument('--no_registry', action='store_true',
-                        help='Do not record the tasks in a process registry')
+                        help='Do not record this tool in a process '
+                             'registry')
     parser.add_argument('--status_dir', default=None,
                         help='Directory for the run progress files '
                              '(default: {path}/pogos_gui/run_status)')
@@ -889,17 +1249,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         print('--demolocal does not exist: {0}'.format(args.demolocal))
         return 2
     print('Finding the demos ...', flush=True)
-    tasks = filter_tasks(find_tasks(), args.only, args.exclude)
-    # tasks without input files are not run (unless --all)
-    not_run = [] if args.all else [task for task in tasks
-                                   if not task['runnable']]
-    to_run = [task for task in tasks if task not in not_run]
+    tasks, to_run, not_run = select_tasks(
+        find_tasks(), only=args.only, exclude=args.exclude, steps=args.steps,
+        full=args.full_chains, include_all=args.all)
     nbad = len([task for task in tasks if not task['runnable']])
     if args.list and args.json:
-        keys = ['name', 'instmode', 'demo', 'steps', 'runnable', 'problems']
-        print(JSON_PREFIX + json.dumps(dict(
-            path=args.path, include_all=args.all, nrun=len(to_run),
-            tasks=[{key: task[key] for key in keys} for task in tasks])))
+        print(JSON_PREFIX + json.dumps(list_json(
+            tasks, to_run, path=args.path, include_all=args.all,
+            steps=args.steps, full=args.full_chains)))
         return 0
     if args.list:
         number = 0

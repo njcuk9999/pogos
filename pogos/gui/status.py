@@ -329,6 +329,9 @@ def parse_run(file_path: str) -> Optional[Dict[str, Any]]:
                                log=start.get('log'),
                                plot_stream=start.get('plot_stream'),
                                accept_old=bool(start.get('accept_old')),
+                               # None for pogos_run, alldemo for the
+                               #   pogos_run_demos controller
+                               kind=start.get('kind'),
                                started=start.get('time'), ended=None,
                                status='running', error=None, current=None,
                                updated=events[-1].get('time'))
@@ -362,9 +365,32 @@ def parse_run(file_path: str) -> Optional[Dict[str, Any]]:
     for level, flavour in start.get('steps') or []:
         _stage(level, flavour)
 
+    # a queued record (pogos_run_demos task) is pending until it starts
+    queued = bool(start.get('queued'))
+    started = False
     for event in events[1:]:
         kind = str(event.get('event'))
         when = event.get('time')
+        started = True
+        # a later run_start: the process that continues this record (e.g.
+        #   the pogos_run of a pogos_run_demos task after its setup)
+        if kind == 'run_start':
+            start = event
+            out.update(yaml=event.get('yaml') or out['yaml'],
+                       host=event.get('host'), pid=event.get('pid'),
+                       slurm_job=event.get('slurm_job'),
+                       log=event.get('log') or out['log'],
+                       plot_stream=event.get('plot_stream'),
+                       accept_old=bool(event.get('accept_old')))
+            out['yaml_name'] = os.path.basename(str(out['yaml']))
+            for entry in event.get('plans') or []:
+                if isinstance(entry, dict):
+                    plans['{0}|{1}'.format(entry.get('level'),
+                                           entry.get('flavour'))] = \
+                        entry.get('plan') or []
+            for level, flavour in event.get('steps') or []:
+                _stage(level, flavour)
+            continue
         if kind == 'run_end':
             out.update(status=event.get('status', 'complete'), ended=when,
                        error=event.get('error'))
@@ -423,7 +449,10 @@ def parse_run(file_path: str) -> Optional[Dict[str, Any]]:
     # an unfinished run whose process died was lost
     if out['ended'] is None:
         alive = _alive(start)
-        if alive is False:
+        if queued and not started:
+            # not started yet: pending while its controller is alive
+            out['status'] = 'pending' if alive is not False else 'not run'
+        elif alive is False:
             out['status'] = 'lost'
         elif alive is None:
             out['status'] = 'unknown'
@@ -502,6 +531,32 @@ def get_run(path: str, run_id: str) -> Optional[Dict[str, Any]]:
     return parse_run(file_path)
 
 
+def mark_stopped(path: str, run_id: str, message: str = 'Stopped from gui'
+                 ) -> bool:
+    """
+    Append a run-end event after the gui has stopped one active process
+
+    :param path: str, the POGOS path
+    :param run_id: str, the run id
+    :param message: str, the stop reason written to the record
+
+    :return: bool, whether the record was updated
+    """
+    run = get_run(path, run_id)
+    if run is None or run['status'] not in ['running', 'pending', 'unknown']:
+        return False
+    file_path = run_path(path, run_id)
+    try:
+        with open(file_path, 'a') as status_file:
+            json.dump(dict(event='run_end', time=time.time(),
+                           status='stopped', error=message), status_file)
+            status_file.write('\n')
+    except OSError:
+        return False
+    _CACHE.pop(file_path, None)
+    return True
+
+
 def remove_runs(path: str, run_ids: List[str]) -> int:
     """
     Remove the status records of finished runs (running runs are kept)
@@ -514,7 +569,7 @@ def remove_runs(path: str, run_ids: List[str]) -> int:
     removed = 0
     for run_id in run_ids:
         run = get_run(path, run_id)
-        if run is None or run['status'] in ['running', 'unknown']:
+        if run is None or run['status'] in ['running', 'pending', 'unknown']:
             continue
         try:
             os.remove(run_path(path, run_id))

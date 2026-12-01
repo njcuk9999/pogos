@@ -336,6 +336,11 @@ Status tabs (interactive). Unticked: no plots are shown
        id="run-stream-plots" type="checkbox" checked
        onchange="P.run.updateCli()"> Stream plots to the gui
     (<code>--showplots=on</code>; untick for <code>off</code>)</label>
+<label class="inline" style="margin-top:8px" title="When enabled, Run and
+single-run restart commands are submitted as separate Slurm batch jobs instead
+of running in the local Run console."><input id="run-batch-only"
+       type="checkbox" onchange="P.run.setBatchOnly(this.checked)">
+    Run commands via batch only</label>
 </div>
 
 <div class="controltabbar">
@@ -437,6 +442,7 @@ source ~/pogos-env/bin/activate</pre></div>
      Actions (config / reset / diff)
      =================================================================== -->
 <div id="tab-actions" class="tabpage">
+<div id="act-main">
 <div class="tabdesc">Check and fix yaml files, reset a project's outputs
 and compare any two files side by side.</div>
 
@@ -525,6 +531,9 @@ Preview first, then type <b>RESET</b> to confirm.</div></td>
 <div class="muted small" style="margin-bottom:6px">Actions on every
 <code>pogos_run</code> the gui knows about (Status and Processes tabs), not
 just the yaml above. Tick <b>Dry run</b> to see what would happen.</div>
+<label class="inline" style="margin-bottom:8px"><input id="runs-batch-only"
+    type="checkbox" onchange="P.run.setBatchOnly(this.checked)">
+    Run commands via batch only (one submitted job per yaml)</label>
 <div class="section-card table-wrap">
 <table id="runs-action-table" class="action-table">
 <colgroup><col class="c-act"><col class="c-opt"><col class="c-cli">
@@ -595,26 +604,116 @@ data.</div>
 <tbody>
 <tr class="act-critical">
 <td><div class="act-name">Run all demos</div>
-<div class="act-desc">Run <code>pogos_run_demos</code>: set up and run
-every demo with every combination of its reduction steps (e.g. SOSSISSE
-and SOSSISSE + SORBET are separate tasks). A failing demo never stops the
-others. Type <b>alldemos</b> to confirm.</div></td>
-<td><label class="field-label" for="dev-path">POGOS path for the
-demos</label>
+<div class="act-desc">Set up and run every demo with every combination of
+its reduction steps (<code>pogos_run_demos</code>).</div></td>
+<td class="small muted">on the next page</td>
+<td class="small">Choose the reduction steps, the demos and the options,
+check the table of demos it will run, then run them (typed
+confirmation).</td>
+<td class="action-cell-run"><button class="primary"
+    onclick="P.dev.open()">Open...</button></td>
+</tr>
+<tr class="act-critical">
+<td><div class="act-name">Reset POGOS gui</div>
+<div class="act-desc">Start the gui afresh, as if opened for the first
+time: deletes <code>pogos_gui/</code> (logs, run records, streamed plots,
+batch scripts, yaml backups, process registry), clears the activity logs
+and the settings this browser remembers. <b>Kept:</b> the project data,
+downloaded source data, yaml files and the POGOS path.</div></td>
+<td class="muted">&ndash;</td>
+<td class="small">Refused while a run / job is still running (typed
+confirmation).</td>
+<td class="action-cell-run"><button class="danger"
+    onclick="P.act.resetGui()">Reset...</button></td>
+</tr>
+</tbody>
+</table>
+</div>
+
+<h3>Activity</h3>
+<div class="activity-log" data-activity="actions"></div>
+</div>
+
+<!-- Actions > Run all demos (its own page) -->
+<div id="act-demos" style="display:none">
+<div class="section-card pm-bar">
+<button onclick="P.dev.close()">&larr; Actions</button>
+<span class="pm-title">Run all demos</span>
+<span class="grow"></span>
+</div>
+<div class="tabdesc">Developer test of the whole pipeline:
+<code>pogos_run_demos</code> sets up and runs every demo with every
+combination of the ticked reduction steps (e.g. SOSSISSE, SORBET and
+SOSSISSE + SORBET are separate tasks). <i>Tasks at once</i> tasks run at
+the same time; when one completes or fails the next pending one starts (a
+failing demo never stops the others; setups of the same demo wait for
+each other as the first downloads its data into the shared download
+cache). The <b>Processes</b> tab shows one process (kind <i>alldemo</i>,
+stop it to stop everything); the <b>Status</b> tab lists every task from
+the start (<i>pending</i> until it starts, then its setup and its
+<code>pogos_run</code>) plus one overview run. A summary with the timing
+and errors of each demo is written to
+<code>{path}/run_demos/{date}/summary.txt</code>. This can take many hours
+and download a lot of data.</div>
+
+<h3>Reduction steps</h3>
+<div class="section-card">
+<div class="muted small" style="margin-bottom:8px">Every combination of
+the ticked steps is run; tasks that need an unticked step are skipped
+(e.g. tick only SOSSISSE and SORBET: SOSSISSE, SORBET and
+SOSSISSE + SORBET).
+<button onclick="P.dev.allSteps(true)">All</button>
+<button onclick="P.dev.allSteps(false)">None</button>
+</div>
+<div id="dev-steps" class="dev-steps"><p class="muted">Loading the
+reduction steps...</p></div>
+<label class="choice dev-full"><input id="dev-full" type="checkbox"
+    onchange="P.dev.changed()"><span>
+<span class="choice-title">Full chains only</span>
+<span class="choice-desc">Per demo only run the longest combination of
+the ticked steps (e.g. SOSSISSE + SORBET - not SOSSISSE or SORBET on
+their own). A demo without one of the ticked steps still runs the others
+(<code>--full_chains</code>).</span></span></label>
+</div>
+
+<h3>Options</h3>
+<div class="section-card">
+<div class="dev-cores-box">
+<label class="dev-cores-label" for="dev-cores">Tasks at once
+<span class="muted small">(--cores)</span></label>
+<input id="dev-cores" type="number" min="1" value="1"
+    oninput="P.dev.changed(true)">
+<span class="dev-cores-quick">
+<button onclick="P.dev.setCores(1)">1</button>
+<button onclick="P.dev.setCores(4)">4</button>
+<button onclick="P.dev.setCores(8)">8</button>
+<button onclick="P.dev.setCores(16)">16</button>
+<button onclick="P.dev.setCores(32)">32</button>
+</span>
+<span id="dev-cores-note" class="small dev-cores-note"></span>
+</div>
+<div class="field-row" style="margin-top:12px">
+<div class="field grow">
+<label class="field-label" for="dev-path">POGOS path for the demos</label>
 <input id="dev-path" type="text" spellcheck="false"
-    placeholder="(the gui POGOS path)" oninput="P.dev.changed()">
-<label class="field-label" for="dev-cores">Parallel runs
-(--cores)</label>
-<input id="dev-cores" type="number" min="1" value="1" style="width:6em"
-    oninput="P.dev.changed()">
-<label class="field-label" for="dev-only">Only (comma separated,
-optional)</label>
+    placeholder="(the gui POGOS path)" oninput="P.dev.changed(true)">
+</div>
+</div>
+<div class="field-row" style="margin-top:10px">
+<div class="field grow">
+<label class="field-label" for="dev-only">Only demos matching (comma
+separated, optional)</label>
 <input id="dev-only" type="text" spellcheck="false"
-    placeholder="e.g. SOSS, SORBET" oninput="P.dev.changed()">
-<label class="field-label" for="dev-exclude">Exclude (comma separated,
-optional)</label>
+    placeholder="e.g. WASP39b, NIRSPEC" oninput="P.dev.changed(true)">
+</div>
+<div class="field grow">
+<label class="field-label" for="dev-exclude">Exclude demos matching
+(comma separated, optional)</label>
 <input id="dev-exclude" type="text" spellcheck="false"
-    placeholder="e.g. TSOVORE" oninput="P.dev.changed()">
+    placeholder="e.g. T1b" oninput="P.dev.changed(true)">
+</div>
+</div>
+<div style="margin-top:10px">
 <label class="inline"><input id="dev-setup-only" type="checkbox"
     onchange="P.dev.changed()"> setup (and download) only</label>
 <label class="inline"><input id="dev-reset" type="checkbox"
@@ -622,30 +721,42 @@ optional)</label>
     up</label>
 <label class="inline"><input id="dev-all" type="checkbox"
     onchange="P.dev.changed()"> also try demos without input
-    files</label></td>
-<td class="small">Each demo is set up (one at a time; its data is
-downloaded into the shared download cache) and then run, with up to
-<i>cores</i> runs in parallel. Every task appears in the <b>Processes</b>
-tab as kind <i>alldemo</i> (<i>pending</i> until it starts; stop one
-there to skip it) and every run in the Run tab status. A summary with the
-timing and errors of each demo is written to
-<code>{path}/run_demos/{date}/summary.txt</code>. Demos where a step
-has no input files (e.g. SORBET on its own when the demo gives no light
-curve - SOSSISSE + SORBET is fine) are flagged by <b>List</b> and not run
-unless ticked.
+    files</label>
+<label class="inline"><input id="dev-stream" type="checkbox" checked
+    onchange="P.dev.changed()"> stream plots (Plots / Status
+    tabs)</label>
+</div>
+<div class="muted small" style="margin-top:6px">Demos where a step has
+no input files (e.g. SORBET on its own when the demo gives no light curve
+- SOSSISSE + SORBET is fine) are listed below but only run when <i>also
+try demos without input files</i> is ticked.</div>
+</div>
+
+<h3>Demos to run</h3>
+<div class="section-card proc-bar">
+<button onclick="P.dev.list(true)"
+    title="Find the demos again (e.g. after changing the demo code)">&#8635; Refresh list</button>
+<input type="search" id="dev-filter" placeholder="Filter the list..."
+    oninput="P.dev.renderList()">
+<span id="dev-list-note" class="muted small"></span>
+</div>
+<div class="section-card table-wrap dev-table-wrap">
+<table id="dev-table" class="dev-table"><thead><tr><th>#</th>
+<th>Demo</th><th>Instrument mode</th><th>Pre-extraction</th>
+<th>Extraction</th><th>Post-extraction</th><th>Runs</th></tr></thead>
+<tbody id="dev-list"></tbody></table>
+</div>
+
+<div class="section-card dev-run-bar">
 <div><code id="cli-alldemos" class="cli-chip"></code></div>
-<div id="dev-list" class="muted small"></div></td>
-<td class="action-cell-run"><button onclick="P.dev.list()">
-    List</button> <button class="danger"
-    onclick="P.dev.run()">Run...</button></td>
-</tr>
-</tbody>
-</table>
+<div class="dev-run-row"><span id="dev-run-note" class="muted"></span>
+<span class="grow"></span>
+<button id="dev-run-btn" class="danger" onclick="P.dev.run()">Run
+    all demos...</button>
+</div>
 </div>
 <div id="console-developer"></div>
-
-<h3>Activity</h3>
-<div class="activity-log" data-activity="actions"></div>
+</div>
 </div>
 
 <!-- ===================================================================
@@ -671,6 +782,7 @@ chunk, per section). Steps the code declares up front show as
 <b>Log</b> opens the log there, <b>Code</b> shows the code that runs it
 and <b>Doc</b> what it does.</div>
 <div id="status-runs-view">
+<div class="section-card status-summary" id="status-summary"></div>
 <div class="section-card proc-bar">
 <button onclick="P.status.refresh()">&#8635; Refresh</button>
 <button onclick="P.status.removeSelected()">Remove selected records</button>
@@ -686,7 +798,7 @@ and <b>Doc</b> what it does.</div>
 <table><thead><tr><th><input type="checkbox" id="status-all"></th>
 <th>Status</th><th>Started</th><th>Yaml file</th><th>Project</th>
 <th>Instrument mode</th><th>Progress</th><th>Now</th><th>Duration</th>
-<th>Where</th></tr></thead>
+<th>Where</th><th>Actions</th></tr></thead>
 <tbody id="status-runs"></tbody></table>
 </div>
 </div>
@@ -704,52 +816,91 @@ and <b>Doc</b> what it does.</div>
      Plots
      =================================================================== -->
 <div id="tab-plots" class="tabpage">
-<div class="tabdesc">The plots of your runs: <b>Stream</b> shows the
-figures runs display (live), <b>On disk</b> the plot files saved in every
-project - pick the project and the flavour (sossisse, miriam, ...). Click a
-plot to view it full size with its description (arrow keys move between
-plots).</div>
-<div class="controltabbar">
-<button id="plotstab-btn-stream" data-subtab-btn="plotstab" class="active"
-        onclick="GUI.setSubTab('plotstab', 'stream')">Stream (live)</button>
-<button id="plotstab-btn-disk" data-subtab-btn="plotstab"
-        onclick="GUI.setSubTab('plotstab', 'disk')">On disk</button>
+<div class="tabdesc">The plots of your runs, by project: <b>Stream</b> shows
+the figures runs display (live, for runs started from this gui),
+<b>On disk</b> the plot files saved in the project. Both can be filtered by
+flavour (step). Click a plot to view it full size with its description
+(arrow keys move between plots).</div>
+<div id="plotstab-home" data-subtab="plotstab" class="controlpage active">
+<div class="section-card pm-bar">
+<span class="pm-title">Projects</span>
+<input id="plots-home-filter" type="search" spellcheck="false"
+       placeholder="Filter projects by name">
+<span id="plots-home-note" class="muted small"></span>
+<span class="grow"></span>
+<button onclick="P.plotsHome.refresh(true)">&#8635; Refresh</button>
+<button class="danger" onclick="P.plotsHome.clearStreams()"
+        title="Delete the streamed plots of every run of every project
+(plots on disk are kept)">Clear all streams...</button>
 </div>
-<div id="plotstab-stream" data-subtab="plotstab" class="controlpage active">
-<div class="muted small" style="margin-bottom:8px">Figures a run shows
-(<code>plt.show()</code>) are streamed here instead of opening windows -
-for runs started from this gui (Run tab, single process or batch).</div>
-<div class="plots-layout">
-<div class="plots-tree section-card" id="stream-list"></div>
-<div class="plots-main">
+<div class="section-card pm-list-card">
+<div class="pm-list-head plots-home-row"><span>Project</span>
+<span>Flavours</span><span class="num">Streamed runs</span>
+<span class="num">On disk</span><span>Latest</span><span></span></div>
+<div id="plots-home-list" class="pm-list"></div>
+</div>
+</div>
+<div id="plotstab-stream" data-subtab="plotstab" class="controlpage">
+<div id="stream-listview">
 <div class="section-card plots-bar">
-<label class="inline"><input id="stream-follow" type="checkbox" checked>
+<button onclick="P.plotsHome.show()">&larr; Projects</button>
+<b class="stream-title plots-project-name"></b>
+<span class="muted small">&middot; runs</span>
+<span class="grow"></span>
+<button onclick="P.plotsHome.open(P.stream.project, 'disk')">Plots on
+    disk</button>
+</div>
+<div class="muted small" style="margin:0 0 8px 2px">Each run of this
+project started from the gui keeps the figures it showed. Click a run to see
+all its plots.</div>
+<div class="section-card plots-bar">
+<label class="inline small"><input type="checkbox" id="stream-all"
+    onclick="P.stream.selectAll(this.checked)"> Select all</label>
+<button class="small danger" onclick="P.stream.removeSelected()">Delete
+    selected...</button>
+<span id="stream-list-note" class="muted small"></span>
+<span class="grow"></span>
+<button class="danger" onclick="P.stream.removeAll()">Delete all runs
+    of this project...</button>
+</div>
+<div class="section-card pm-list-card">
+<div class="pm-list-head stream-row"><span></span><span>Run started</span>
+<span>Type</span><span class="num">Plots</span><span>Last plot</span>
+<span></span></div>
+<div id="stream-list" class="pm-list"></div>
+</div>
+</div>
+<div id="stream-detail" style="display:none">
+<div class="section-card plots-bar">
+<button id="stream-back" onclick="P.stream.back()">&larr; Runs</button>
+<b id="stream-title" class="stream-title"></b>
+<select id="stream-flavour" title="Show only the figures of one flavour
+(step)"></select>
+<label class="inline"><input id="stream-follow" type="checkbox">
     Follow the newest run</label>
 <select id="stream-size">
 <option value="small">Small</option>
 <option value="medium" selected>Medium</option>
 <option value="large">Large</option>
 </select>
-<button onclick="P.stream.removeCurrent()">Delete this stream</button>
+<button class="danger" onclick="P.stream.removeCurrent()">Delete this
+    run's plots...</button>
 <span id="stream-note" class="muted small"></span>
 </div>
 <div id="stream-gallery" class="plots-gallery"></div>
 </div>
 </div>
-</div>
 <div id="plotstab-disk" data-subtab="plotstab" class="controlpage">
-<div class="section-card plots-pick">
-<div class="field">
-<label class="field-label" for="plots-project">Project</label>
-<select id="plots-project"></select>
-</div>
-<div class="field">
-<label class="field-label" for="plots-module">Flavour</label>
-<select id="plots-module"></select>
-</div>
-<span id="plots-pick-note" class="muted small"></span>
+<div class="section-card plots-bar">
+<button onclick="P.plotsHome.show()">&larr; Projects</button>
+<b class="stream-title plots-project-name"></b>
+<span class="muted small">plot files saved on disk</span>
+<button onclick="P.plotsHome.open(P.plots.sel.project, 'stream')">Streamed
+    plots</button>
 </div>
 <div class="section-card plots-bar">
+<select id="plots-module" title="Show only the plots of one flavour
+(step)"></select>
 <input id="plots-filter" type="search"
        placeholder="Filter plots (name, title, description)">
 <select id="plots-sort">
@@ -776,12 +927,13 @@ for runs started from this gui (Run tab, single process or batch).</div>
      Files (project organiser)
      =================================================================== -->
 <div id="tab-files" class="tabpage">
-<div class="tabdesc">Project manager: <b>Projects data</b> holds the
+<div class="tabdesc">Project manager: <b>Project data</b> holds the
 inputs, outputs and plots of each project (browse files, view FITS headers /
 images / tables, delete files, reset / delete a project). <b>Downloaded
-data</b> is the shared cache of online inputs (MAST / POGOS server) that the
-projects link to. <b>Yaml files</b> and <b>GUI files</b> browse the
-configuration files and the gui state.</div>
+source data</b> is the shared cache of online inputs (MAST / POGOS server)
+that the projects link to. <b>Project setup yaml files</b> are the yaml
+configuration files and <b>GUI files</b> the gui state (only to clean
+up).</div>
 <div class="section-card pm-bar" id="pm-bar" style="display:none">
 <button id="pm-back" onclick="P.files.back()">&larr; Back</button>
 <span id="pm-title" class="pm-title">Projects</span>
@@ -793,28 +945,29 @@ configuration files and the gui state.</div>
 <div id="pm-home" class="pm-home">
 <div class="pm-card" data-view="projects" tabindex="0">
 <div class="pm-card-icon">&#128193;</div>
-<div class="pm-card-title">Projects data</div>
+<div class="pm-card-title">Project data</div>
 <div class="pm-card-desc">Inputs, outputs and plots of every project.</div>
 <div class="pm-card-info muted small" id="pm-card-projects">...</div>
 </div>
 <div class="pm-card" data-view="downloads" tabindex="0">
 <div class="pm-card-icon">&#11015;</div>
-<div class="pm-card-title">Downloaded data</div>
+<div class="pm-card-title">Downloaded source data</div>
 <div class="pm-card-desc">Shared cache of online inputs (MAST / POGOS
 server / local mirror copies) linked into projects.</div>
 <div class="pm-card-info muted small" id="pm-card-downloads">...</div>
 </div>
 <div class="pm-card" data-view="yamls" tabindex="0">
 <div class="pm-card-icon">&#128221;</div>
-<div class="pm-card-title">Yaml files</div>
-<div class="pm-card-desc">The yaml configuration files.</div>
+<div class="pm-card-title">Project setup yaml files</div>
+<div class="pm-card-desc">The yaml configuration files of the
+projects.</div>
 <div class="pm-card-info muted small" id="pm-card-yamls">...</div>
 </div>
 <div class="pm-card" data-view="state" tabindex="0">
 <div class="pm-card-icon">&#9881;</div>
-<div class="pm-card-title">GUI files</div>
+<div class="pm-card-title">GUI files (clean up only)</div>
 <div class="pm-card-desc">Gui state: logs, batch scripts, yaml backups,
-plot streams.</div>
+plot streams - only browse here to clean up.</div>
 <div class="pm-card-info muted small" id="pm-card-state">...</div>
 </div>
 </div>

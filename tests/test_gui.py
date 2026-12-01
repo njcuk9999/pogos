@@ -331,6 +331,18 @@ def test_progress_status_roundtrip(tmp_path: Path, monkeypatch) -> None:
     assert not progress.active()
 
 
+def test_progress_mark_stopped(tmp_path: Path, monkeypatch) -> None:
+    """A gui stop settles an otherwise unfinished record as stopped."""
+    from pogos.core import progress
+    from pogos.gui import status
+    monkeypatch.delenv(progress.ENV_FILE, raising=False)
+    steps = [['Extraction', 'SOSSISSE']]
+    with progress.run(str(tmp_path), 'a.yaml', 'p', 'M', steps):
+        run_id = status.list_runs(str(tmp_path))[0]['id']
+        assert status.mark_stopped(str(tmp_path), run_id)
+        assert status.get_run(str(tmp_path), run_id)['status'] == 'stopped'
+
+
 def test_progress_stage_tags_figures(tmp_path: Path, monkeypatch) -> None:
     """Figures shown inside a stage know its level / flavour / step."""
     from aperocore import progress as gprogress
@@ -360,6 +372,59 @@ def test_app_stream_figure_paths(pogos_path: Path) -> None:
     figure = json.loads(response.body)['figures'][0]
     assert figure['figure_path'] == str(folder / '0001.mplfig')
     assert app.figure_roots() == [app._stream_root()]
+
+
+def test_app_gui_reset(pogos_path: Path) -> None:
+    """A gui reset deletes pogos_gui only (needs RESET, not while busy)."""
+    app = gui_app.PogosGuiApp(str(pogos_path))
+    state = Path(app._stream_root()) / 'run1'
+    state.mkdir(parents=True)
+    (pogos_path / 'yamls').mkdir(exist_ok=True)
+    (pogos_path / 'yamls' / 'a.yaml').write_text('GLOBAL: {}\n')
+    (pogos_path / 'projects' / 'P1').mkdir(parents=True, exist_ok=True)
+    app.state.add_message('old message', 'actions')
+    response = app.handle(_request('POST', '/api/pogos/gui_reset',
+                                   dict(confirm='no')))
+    assert response.code != 200 and state.exists()
+    app.jobs.jobs['run'] = dict(running=True, label='busy run')
+    response = app.handle(_request('POST', '/api/pogos/gui_reset',
+                                   dict(confirm='reset')))
+    assert 'busy run' in response.body.decode() and state.exists()
+    app.jobs.jobs.clear()
+    response = app.handle(_request('POST', '/api/pogos/gui_reset',
+                                   dict(confirm='RESET')))
+    assert json.loads(response.body)['success']
+    assert not (pogos_path / 'pogos_gui').exists()
+    assert (pogos_path / 'yamls' / 'a.yaml').exists()
+    assert (pogos_path / 'projects' / 'P1').exists()
+    assert not any('old message' in m for m in app.state.messages)
+
+
+def test_app_streams_project_and_remove(pogos_path: Path) -> None:
+    """Streams list their figures / project; several delete at once."""
+    app = gui_app.PogosGuiApp(str(pogos_path))
+    root = Path(app._stream_root())
+    for name in ['run1', 'run2', 'run3']:
+        (root / name).mkdir(parents=True)
+    lines = [dict(file='0001.png'), dict(file='0002.png'),
+             dict(file=None, error='x')]
+    (root / 'run1' / 'index.jsonl').write_text(
+        ''.join(json.dumps(line) + '\n' for line in lines))
+    response = app.handle(_request('GET', '/api/pogos/streams'))
+    streams = {st['name']: st for st in json.loads(response.body)['streams']}
+    assert streams['run1']['count'] == 3
+    assert streams['run1']['project'] is None
+    # the project comes from the stream yaml (Plots tab rows)
+    yaml_file = pogos_path / 'p.yaml'
+    yaml_file.write_text('GLOBAL:\n  PROJECT_NAME: PROJ1\n')
+    (root / 'run2' / 'meta.json').write_text(
+        json.dumps(dict(yaml=str(yaml_file))))
+    response = app.handle(_request('GET', '/api/pogos/streams'))
+    streams = {st['name']: st for st in json.loads(response.body)['streams']}
+    assert streams['run2']['project'] == 'PROJ1'
+    app.handle(_request('POST', '/api/pogos/stream_remove',
+                        dict(names=['run1', 'run2', '../x'])))
+    assert sorted(p.name for p in root.iterdir()) == ['run3']
 
 
 def test_progress_failed_run(tmp_path: Path, monkeypatch) -> None:
@@ -548,6 +613,77 @@ def test_app_run_actions(pogos_path: Path, monkeypatch) -> None:
     stop = json.loads(app.handle(_request('POST', '/api/pogos/stop_all',
                                           dict(dry_run=True))).body)
     assert stop['stopped'] == 0
+
+
+def test_app_single_run_actions(pogos_path: Path, monkeypatch) -> None:
+    """A row restart affects one yaml and batch-only submits one job."""
+    from pogos.core import progress
+    monkeypatch.delenv(progress.ENV_FILE, raising=False)
+    yaml_a = str(pogos_path / 'yamls' / 'a.yaml')
+    yaml_b = str(pogos_path / 'yamls' / 'b.yaml')
+    Path(yaml_b).write_text(YAML.format(path=pogos_path))
+    steps = [['Extraction', 'SOSSISSE']]
+    for yaml_path in [yaml_a, yaml_b]:
+        try:
+            with progress.run(str(pogos_path), yaml_path, 'p', 'M', steps):
+                raise ValueError('boom')
+        except ValueError:
+            pass
+    app = gui_app.PogosGuiApp(str(pogos_path))
+    run = next(item for item in status_mod_list(pogos_path)
+               if item['yaml'] == yaml_a)
+    queued = []
+    monkeypatch.setattr(app, '_queue_local_run', queued.append)
+    done = json.loads(app.handle(_request(
+        'POST', '/api/pogos/run_action',
+        dict(id=run['id'], action='restart'))).body)
+    assert done['success'] and queued == [dict(
+        yaml=yaml_a, accept_old=False, stream_plots=True)]
+    submitted = []
+    monkeypatch.setattr(app, 'batch_job', lambda form: (
+        submitted.append(form) or dict(success=True, message='submitted')))
+    done = json.loads(app.handle(_request(
+        'POST', '/api/pogos/run_action',
+        dict(id=run['id'], action='restart', batch_only=True))).body)
+    assert done['success'] and len(submitted) == 1
+    assert submitted[0]['yaml'] == yaml_a and submitted[0]['submit']
+    assert submitted[0]['template'] == 'default'
+    # A finished task from a larger run restarts only its own yaml.
+    from pogos.gui import status
+    record_path = Path(status.run_path(str(pogos_path), run['id']))
+    events = [json.loads(line) for line in record_path.read_text().splitlines()]
+    events[0]['kind'] = 'alldemo-task'
+    record_path.write_text(''.join(json.dumps(event) + '\n'
+                                  for event in events))
+    done = json.loads(app.handle(_request(
+        'POST', '/api/pogos/run_action',
+        dict(id=run['id'], action='restart'))).body)
+    assert done['success'] and queued[-1]['yaml'] == yaml_a
+
+
+def test_retry_all_batch_only(pogos_path: Path, monkeypatch) -> None:
+    """Batch-only retry submits each failed yaml as a separate run."""
+    from pogos.core import progress
+    monkeypatch.delenv(progress.ENV_FILE, raising=False)
+    yaml_a = str(pogos_path / 'yamls' / 'a.yaml')
+    yaml_b = str(pogos_path / 'yamls' / 'b.yaml')
+    Path(yaml_b).write_text(YAML.format(path=pogos_path))
+    steps = [['Extraction', 'SOSSISSE']]
+    for yaml_path in [yaml_a, yaml_b]:
+        try:
+            with progress.run(str(pogos_path), yaml_path, 'p', 'M', steps):
+                raise ValueError('boom')
+        except ValueError:
+            pass
+    app = gui_app.PogosGuiApp(str(pogos_path))
+    submitted = []
+    monkeypatch.setattr(app, 'batch_job', lambda form: (
+        submitted.append(form) or dict(success=True, message='submitted')))
+    done = json.loads(app.handle(_request(
+        'POST', '/api/pogos/retry_failed', dict(batch_only=True))).body)
+    assert done['batch'] == 2 and done['local'] == 0
+    assert sorted(form['yaml'] for form in submitted) == [yaml_a, yaml_b]
+    assert all(form['submit'] for form in submitted)
 
 
 def status_mod_list(pogos_path: Path) -> list:
