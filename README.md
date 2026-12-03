@@ -256,13 +256,7 @@ git clone git@github.com:kevin218/Eureka.git -b miri_firstframe
 git clone git@github.com:njcuk9999/sossisse.git -b developer
 git clone git@github.com:njcuk9999/pogos.git -b developer
 
-pip install -U -e './apero-drs/apero-core'
-
-pip install -U -e './fleck'
-pip install -U -e './Eureka'
-
-pip install -U -e './sossisse[dev]'
-pip install -U -e './pogos[dev]'
+pip install -U -e './apero-drs/apero-core' -e './fleck' -e './Eureka' -e './sossisse[dev]' -e './pogos[dev]'
 
 
 ```
@@ -289,13 +283,7 @@ git clone git@github.com:njcuk9999/sossisse.git -b developer
 git clone git@github.com:njcuk9999/pogos.git -b developer
 
 
-pip install -U -e './apero-drs/apero-core'
-
-pip install -U -e './fleck'
-pip install -U -e './Eureka'
-
-pip install -U -e './sossisse[dev]'
-pip install -U -e './pogos[dev]'
+pip install -U -e './apero-drs/apero-core' -e './fleck' -e './Eureka' './sossisse[dev]' './pogos[dev]'
 
 ```
 
