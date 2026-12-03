@@ -348,6 +348,45 @@ P.setup.useGlobalPath = function () {
     P.setup.changed();
 };
 
+P.setup.fromDemo = function (demo) {
+    // Apply a catalog row through the existing setup controls.
+    if (!demo || !P.setup.choices) {
+        GUI.toast('Setup choices are still loading', 'bad');
+        return;
+    }
+    var fullMode = demo.instrument + '.' + demo.mode;
+    var instrument = P.setup.choices.instruments.filter(function (inst) {
+        return inst.modes.some(function (mode) {
+            return mode.name === fullMode;
+        });
+    })[0];
+    var mode = instrument && instrument.modes.filter(function (item) {
+        return item.name === fullMode;
+    })[0];
+    if (!instrument || !mode || !mode.enabled) {
+        GUI.toast('This demo mode is not currently supported', 'bad');
+        return;
+    }
+    GUI.setTab('setup');
+    P.setup.renderInstruments(instrument.number);
+    P.setup.renderModes(fullMode);
+    mode.levels.forEach(function (level, lit) {
+        var selected = demo.setup_selection[level.name] || [];
+        document.querySelectorAll('input[name="setup-level-' + lit + '"]')
+            .forEach(function (input) {
+                input.checked = input.value ? selected.indexOf(input.value) >= 0 :
+                    selected.length === 0;
+            });
+        P.setup.markChoices('setup-level-' + lit + '-grid');
+    });
+    GUI.store('setup-mode', fullMode);
+    GUI.store('setup-steps-' + fullMode, P.setup.steps());
+    P.setup.requestedDemoKey = demo.setup_key;
+    P.setup.loadDemos(true);
+    P.setup.changed();
+    P.$('setup-sec-2').scrollIntoView({behavior: 'smooth', block: 'start'});
+};
+
 P.setup.enable = function (section, on) {
     // grey out a section until the one before it is chosen
     P.$('setup-sec-' + section).classList.toggle('disabled', !on);
@@ -590,10 +629,15 @@ P.setup.loadDemos = function (force) {
             P.setup.demos = data.demos;
             P.$('setup-demo-note').textContent = '(' + data.demos.length +
                 ' available)';
+            var requested = data.demos.some(function (d) {
+                return d.key === P.setup.requestedDemoKey; });
             var keep = data.demos.some(function (d) {
                 return d.key === P.setup.demoKey; });
-            P.setup.setDemo(keep ? P.setup.demoKey :
-                            (data.demos.length ? data.demos[0].key : ''));
+            var selected = requested ? P.setup.requestedDemoKey :
+                (keep ? P.setup.demoKey :
+                (data.demos.length ? data.demos[0].key : ''));
+            P.setup.requestedDemoKey = null;
+            P.setup.setDemo(selected);
         }).catch(function (err) {
             holder.style.opacity = 1;
             P.setup.demoCacheKey = null;
@@ -621,32 +665,12 @@ P.setup.setDemo = function (key) {
 };
 
 P.setup.renderDemos = function () {
-    // one card per demo: a header (number, object, mode, keywords, choose
-    //   button), the description and labelled tiles below it
+    // concise selection cards; the full catalog lives in Docs
     var holder = P.$('setup-demos');
     var filter = P.$('setup-demo-filter').value.toLowerCase();
-    var tile = function (label, html, wide) {
-        return '<div class="demo-tile' + (wide ? ' wide' : '') + '"><div ' +
-            'class="demo-label">' + label + '</div><div class="demo-value">' +
-            html + '</div></div>';
-    };
     var pick = function (sel) {
         return '<span class="demo-pick">' + (sel ? '&#10004; Selected' :
                                              'Use this demo') + '</span>';
-    };
-    var dataHtml = function (lines) {
-        // "SOURCE (details): FILE, FILE" -> source + files
-        if (!lines || !lines.length) { return '<span class="muted">-' +
-                                              '</span>'; }
-        return '<ul class="demo-data">' + lines.map(function (line) {
-            var cut = String(line).lastIndexOf('): ');
-            if (cut < 0) { cut = String(line).indexOf(': ');
-                           cut = cut < 0 ? -1 : cut - 1; }
-            if (cut < 0) { return '<li>' + GUI.esc(line) + '</li>'; }
-            return '<li><span class="demo-src">' +
-                GUI.esc(line.substring(0, cut + 1)) + '</span> ' +
-                '<code>' + GUI.esc(line.substring(cut + 3)) + '</code></li>';
-        }).join('') + '</ul>';
     };
     var none = !P.setup.demoKey;
     var html = '<label class="demo-row demo-none' + (none ? ' selected' :
@@ -676,15 +700,7 @@ P.setup.renderDemos = function () {
                 return ' <span class="pill">' + GUI.esc(kw) + '</span>';
             }).join('') + '</div><div class="demo-desc">' +
             GUI.esc(demo.description || demo.title || '') + '</div></div>' +
-            pick(sel) + '</div><div class="demo-tiles">' +
-            tile('Project name', '<code>' + GUI.esc(demo.project || '?') +
-                 '</code>') +
-            tile('Yaml file', '<code>' + GUI.esc(demo.id) + '.yaml</code>') +
-            tile('Demo', '<code>' + GUI.esc(demo.key) + '</code><div ' +
-                 'class="muted small">' + GUI.esc(demo.author) + ' &middot; ' +
-                 GUI.esc(demo.date) + '</div>') +
-            tile('Input data', dataHtml(demo.data), true) +
-            '</div></label>';
+            pick(sel) + '</div></label>';
     });
     if (P.setup.demos.length && shown === 0) {
         html += '<p class="muted">No demos match the filter.</p>';
@@ -1241,6 +1257,7 @@ P.FILE_KEY_HELP = {
     always_download: 'True: download again on every run. False: only ' +
         'download when a listed file is missing.',
     url: 'A POGOS data server directory or ordered list of mirror URLs.',
+    instrument_mode: 'Stable cache mode, e.g. jwst.niriss.soss.',
     pid: 'JWST program ID e.g. 1366.',
     obsnumber: 'Observation number within the program e.g. 1.',
     product: 'The kind of file e.g. uncal, rateints, x1dints (for source: ' +
@@ -1256,7 +1273,7 @@ P.edit.fileSpec = function (key) {
     return (info && info.filespec) || {
         sources: P.FILE_SOURCES,
         base_keys: ['filelist', 'source', 'always_download', 'product'],
-        source_keys: {local: [], pogos: ['url'],
+        source_keys: {local: [], pogos: ['url', 'instrument_mode'],
                       mast: ['pid', 'obsnumber', 'match', 'min_size_mb']},
         defaults: {always_download: 'False', match: '[]',
                    min_size_mb: '1.0'},
@@ -2763,7 +2780,7 @@ P.dev.cli = function () {
     if (form.reset) { args.push('--reset'); }
     if (form.all) { args.push('--all'); }
     if (form.messlocal && form.external_data) {
-        args.push(quote('--messlocal=' + form.external_data));
+        args.push(quote('--demolocal=' + form.external_data));
     }
     if (form.stream_plots) {
         args.push('--stream_dir=' + quote((P.path || '') +
@@ -4966,7 +4983,7 @@ P.files.renderDownloads = function () {
             (P.files.dlChecked[f.path] ? ' checked' : '') + '></td>' +
             '<td class="dl-name" title="' + GUI.esc(f.path) + '"><span ' +
             'class="mono">' + GUI.esc(f.name) + '</span><div class="muted ' +
-            'small">' + GUI.esc(f.origin || GUI.dirname(f.rel)) +
+            'small">' + GUI.esc(f.rel) +
             '</div></td><td class="small nowrap">' +
             GUI.fmtTime(f.downloaded) + '</td><td><span class="pill dl-src-' +
             GUI.esc(f.source) + '">' + GUI.esc(f.source) + '</span></td>' +
@@ -5096,17 +5113,30 @@ P.files.dlReset = function () {
 /* ==========================================================================
    Docs (full constant descriptions)
    ========================================================================== */
-P.docs = {key: null, section: null, flavours: []};
+P.docs = {key: null, section: null, flavours: [], demoCatalog: null,
+          demoOpen: {}};
 
 P.docs.init = function () {
     P.$('docs-filter').oninput = P.debounce(P.docs.renderList, 150);
     P.$('docs-files-only').onchange = P.docs.renderList;
+    ['docs-demo-object', 'docs-demo-search'].forEach(function (id) {
+        P.$(id).oninput = P.debounce(P.docs.renderDemoCatalog, 120);
+    });
+    P.$('docs-demo-instrument').onchange = function () {
+        P.docs.renderDemoModes();
+        P.docs.renderDemoCatalog();
+    };
+    P.$('docs-demo-mode').onchange = P.docs.renderDemoCatalog;
     P.$('docs-mode').onchange = function () {
         P.docs.mode = this.value;
         P.docs.key = null;
         P.docs.renderList();
     };
     GUI.onTab('docs', P.docs.renderList);
+    GUI.onTab('demos', function () {
+        P.docs.loadDemoCatalog();
+        if (P.docs.demoCatalog) { P.docs.renderDemoCatalog(); }
+    });
 };
 
 P.docs.group = function (key) {
@@ -5347,6 +5377,10 @@ P.docs.setMenu = function (menu) {
                                                  menu === 'algorithms');
     P.$('docs-menu-constants').classList.toggle('active',
                                                 menu === 'constants');
+    P.$('docs-reference-view').style.display = '';
+    P.$('docs-stage-row').style.display = '';
+    P.$('docs-flavour-row').style.display = '';
+    P.$('docs-mode-row').style.display = 'none';
     P.$('docs-files-label').style.display = menu === 'constants' ? '' :
         'none';
     P.$('docs-detail').innerHTML = '<p class="muted">Choose an entry on ' +
@@ -5355,6 +5389,181 @@ P.docs.setMenu = function (menu) {
     P.docs.section = null;
     if (menu === 'algorithms') { P.docs.loadAlgorithms(); }
     P.docs.renderList();
+};
+
+P.docs.openDemos = function () {
+    GUI.setTab('demos');
+};
+
+P.docs.loadDemoCatalog = function () {
+    if (P.docs.demoCatalog || P.docs.demoLoading) { return; }
+    P.docs.demoLoading = true;
+    P.$('docs-demos-body').innerHTML = '<tr><td colspan="6" ' +
+        'class="muted">Loading available demos...</td></tr>';
+    var choices = P.setup.choices ? Promise.resolve(P.setup.choices) :
+        GUI.get('api/pogos/setup_choices');
+    Promise.all([GUI.get('api/pogos/demo_catalog'), choices])
+        .then(function (results) {
+            P.docs.demoLoading = false;
+            P.docs.demoCatalog = results[0].demos || [];
+            P.setup.choices = results[1];
+            P.docs.renderDemoFilters();
+            P.docs.renderDemoCatalog();
+        }).catch(function (err) {
+        P.docs.demoLoading = false;
+        P.$('docs-demos-body').innerHTML = '<tr><td colspan="6">' +
+            '<div class="notice bad">' + GUI.esc(err.message) +
+            '</div></td></tr>';
+    });
+};
+
+P.docs.renderDemoFilters = function () {
+    var demos = P.docs.demoCatalog || [];
+    var instruments = P.setup.choices ? P.setup.choices.instruments : [];
+    P.$('docs-demo-instrument').innerHTML = '<option value="">All ' +
+        'instruments</option>' + instruments.map(function (instrument) {
+            var enabled = instrument.modes.some(function (mode) {
+                return mode.enabled;
+            });
+            return '<option value="' + GUI.esc(instrument.name) + '"' +
+                (enabled ? '' : ' disabled') + '>' + GUI.esc(instrument.name) +
+                (enabled ? '' : ' (not yet supported)') + '</option>';
+        }).join('');
+    P.$('docs-demo-objects').innerHTML = demos.map(function (demo) {
+        return '<option value="' + GUI.esc(demo.object) + '"></option>';
+    }).filter(function (value, index, values) {
+        return values.indexOf(value) === index;
+    }).sort().join('');
+    P.docs.renderDemoModes();
+};
+
+P.docs.renderDemoModes = function () {
+    var instrumentName = P.$('docs-demo-instrument').value;
+    var instruments = P.setup.choices ? P.setup.choices.instruments : [];
+    var modes = [];
+    instruments.forEach(function (instrument) {
+        if (instrumentName && instrument.name !== instrumentName) { return; }
+        instrument.modes.forEach(function (mode) {
+            var parts = mode.name.split('.');
+            var suffix = parts[parts.length - 1];
+            var existing = modes.some(function (item) {
+                return item.name === suffix && item.instrument ===
+                    instrument.name;
+            });
+            if (!existing) {
+                modes.push({name: suffix, fullName: mode.name,
+                            label: mode.label, enabled: mode.enabled,
+                            instrument: instrument.name});
+            }
+        });
+    });
+    P.$('docs-demo-mode').innerHTML = '<option value="">All modes</option>' +
+        modes.map(function (mode) {
+            var label = mode.label;
+            if (!instrumentName && instruments.length > 1) {
+                label = mode.instrument + ' / ' + label;
+            }
+            return '<option value="' + GUI.esc(mode.fullName) + '"' +
+                (mode.enabled ? '' : ' disabled') + '>' + GUI.esc(label) +
+                (mode.enabled ? '' : ' (not yet supported)') + '</option>';
+        }).join('');
+};
+
+P.docs.demoSourceHtml = function (source) {
+    var observation = source.source === 'mast' ? ' (PID ' + source.pid +
+        ', observation ' + source.obsnumber + ')' : '';
+    var files = (source.files || []).map(function (file) {
+        return '<li><code>' + GUI.esc(file) + '</code></li>';
+    }).join('');
+    var urls = (source.urls || []).map(function (url) {
+        return '<li><code>' + GUI.esc(url) + '</code></li>';
+    }).join('');
+    return '<div class="demo-source"><div><strong>' + GUI.esc(source.source) +
+        '</strong>' + GUI.esc(observation) + (source.product ? ' <span ' +
+        'class="pill">' + GUI.esc(source.product) + '</span>' : '') +
+        ' <span class="mono muted small">' + GUI.esc(source.key) +
+        '</span></div>' + (files ? '<ul>' + files + '</ul>' : '') +
+        (urls ? '<div class="muted small">Source locations</div><ul>' +
+         urls + '</ul>' : '') + '</div>';
+};
+
+P.docs.renderDemoCatalog = function () {
+    var demos = P.docs.demoCatalog || [];
+    var instrument = P.$('docs-demo-instrument').value;
+    var mode = P.$('docs-demo-mode').value;
+    var object = P.$('docs-demo-object').value.trim().toLowerCase();
+    var query = P.$('docs-demo-search').value.trim().toLowerCase();
+    var shown = demos.map(function (demo, index) {
+        return {demo: demo, index: index};
+    }).filter(function (entry) {
+        var demo = entry.demo;
+        var text = [demo.object, demo.instrument, demo.mode, demo.description,
+                    (demo.keywords || []).join(' '),
+                    (demo.flavours || []).join(' '),
+                    (demo.observations || []).map(function (obs) {
+                        return obs.pid + ' ' + obs.obsnumber;
+                    }).join(' ')].join(' ').toLowerCase();
+        return (!instrument || demo.instrument === instrument) &&
+            (!mode || demo.instrument + '.' + demo.mode === mode) &&
+            (!object || demo.object.toLowerCase().indexOf(object) >= 0) &&
+            (!query || text.indexOf(query) >= 0);
+    });
+    P.$('docs-demo-count').textContent = shown.length + ' of ' + demos.length +
+        ' available demo(s)';
+    P.$('docs-demos-body').innerHTML = shown.map(function (entry) {
+        var demo = entry.demo;
+        var open = !!P.docs.demoOpen[entry.index];
+        var observations = (demo.observations || []).map(function (obs) {
+            return '<code>' + obs.pid + ' / ' + obs.obsnumber + '</code>';
+        }).join('<br>') || '<span class="muted">-</span>';
+        var flavours = (demo.flavours || []).map(function (flavour) {
+            return '<span class="pill ok">' + GUI.esc(flavour) + '</span>';
+        }).join(' ') || '<span class="muted">-</span>';
+        var row = '<tr class="demo-catalog-row"><td><strong>' +
+            GUI.esc(demo.object) + '</strong><div class="muted small">' +
+            GUI.esc(demo.description || '') + '</div></td><td class="mono">' +
+            GUI.esc(demo.instrument) + '</td><td><span class="pill run">' +
+            GUI.esc(demo.mode) + '</span></td><td>' + observations +
+            '</td><td><div class="demo-flavours">' + flavours + '</div></td>' +
+            '<td class="demo-expand-cell"><div class="demo-row-actions">' +
+            '<button class="primary small" data-demo-setup="' + entry.index +
+            '">Setup POGOS</button><button class="demo-expand small" ' +
+            'data-demo-index="' + entry.index + '" title="' +
+            (open ? 'Hide input details' : 'Show input details') + '" ' +
+            'aria-expanded="' + open + '">' + (open ? '&minus;' : '+') +
+            '</button></div></td></tr>';
+        if (open) {
+            row += '<tr class="demo-detail-row"><td colspan="6"><div ' +
+                'class="demo-detail-head">Input files and sources</div>' +
+                ((demo.sources || []).map(P.docs.demoSourceHtml).join('') ||
+                 '<div class="muted">No input source metadata.</div>') +
+                '</td></tr>';
+        }
+        return row;
+    }).join('');
+    if (shown.length === 0) {
+        var selection = mode || instrument;
+        var text = selection && !object && !query ?
+            'No demos are currently available for ' + selection + '.' :
+            'No demos match these filters.';
+        P.$('docs-demos-body').innerHTML = '<tr><td colspan="6" ' +
+            'class="muted">' + GUI.esc(text) + '</td></tr>';
+    }
+    P.$('docs-demos-body').querySelectorAll('[data-demo-index]')
+        .forEach(function (button) {
+            button.onclick = function () {
+                var index = this.getAttribute('data-demo-index');
+                P.docs.demoOpen[index] = !P.docs.demoOpen[index];
+                P.docs.renderDemoCatalog();
+            };
+        });
+    P.$('docs-demos-body').querySelectorAll('[data-demo-setup]')
+        .forEach(function (button) {
+            button.onclick = function () {
+                var index = Number(this.getAttribute('data-demo-setup'));
+                P.setup.fromDemo(P.docs.demoCatalog[index]);
+            };
+        });
 };
 
 P.docs.stages = function () {

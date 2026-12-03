@@ -106,14 +106,13 @@ CDict.add('LOCAL_DOWNLOAD_DATA', value=None, dtype=str, source=__NAME__,
                       'symlinked into the projects (or symlinked straight '
                       'from here with --demosymlink).')
 
-CDict.add('MESSY_LOCAL_DATA', value=None, dtype=str, source=__NAME__,
-          user=False, active=False, cmd_arg='messlocal', group=cgroup,
-          description='the absolute path to an external demo-data directory. '
-                      'The directory is searched recursively for required '
-                      'files by filename or MAST program, observation and '
-                      'product. Found files are linked into '
-                      '{DATA_PATH}/downloads; missing or ambiguous files '
-                      'are reported as errors.')
+CDict.add('DEMO_SCAN_LOCAL_DATA', value=False, dtype=bool, source=__NAME__,
+          user=False, active=False, cmd_arg='demoscan', group=cgroup,
+          description='when --demolocal is given, search that directory '
+                      'recursively for required files by filename or MAST '
+                      'program, observation and product. Found files are '
+                      'linked into {DATA_PATH}/downloads; missing or '
+                      'ambiguous files are reported as errors.')
 
 # only used for donwloading data
 CDict.add('DEMO_SYMLINK_DATA', value=False, dtype=bool, source=__NAME__,

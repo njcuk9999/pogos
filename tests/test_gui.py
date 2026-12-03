@@ -11,6 +11,7 @@ confirmation).
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -124,8 +125,8 @@ def test_setup_command(tmp_path: Path, monkeypatch) -> None:
     external.mkdir()
     messy = commands.setup_command(str(tmp_path), dict(
         form, download='local', demolocal=str(external), messlocal=True))
-    assert '--messlocal={0}'.format(external) in messy['cmd']
-    assert not any(arg.startswith('--demolocal=') for arg in messy['cmd'])
+    assert '--demolocal={0}'.format(external) in messy['cmd']
+    assert '--demoscan=True' in messy['cmd']
     # no yaml name and no demo is refused
     with pytest.raises(commands.CommandError):
         commands.setup_command(str(tmp_path), dict(form, yaml_name='',
@@ -235,6 +236,28 @@ def test_apply_show_plots() -> None:
     params = _Params({'GLOBAL.SHOW_PLOTS': None, 'SORBET.PLOTS.SHOW': True})
     recipe_helpers.apply_show_plots(params, lambda *a: logged.append(a))
     assert params['SORBET.PLOTS.SHOW'] and len(logged) == 2
+
+
+def test_demo_catalog_has_public_run_metadata() -> None:
+    """The Docs catalog exposes supported demos without setup internals."""
+    command = [sys.executable, '-m', 'pogos.gui.probe', 'demo-catalog']
+    result = subprocess.run(command, check=True, capture_output=True, text=True)
+    line = [line for line in result.stdout.splitlines()
+            if line.startswith('POGOS_GUI_RESULT: ')][-1]
+    catalog = json.loads(line.removeprefix('POGOS_GUI_RESULT: '))
+    demos = catalog['demos']
+    assert len(demos) == 9
+    demo = next(item for item in demos
+                if item['instrument'] == 'JWST.NIRSPEC.BOTS' and
+                item['mode'] == 'G395H' and item['object'] == 'WASP 39b')
+    assert demo['flavours'] == ['TSOVORE', 'SOSSISSE']
+    assert demo['setup_key'] == 'wasp39b.nrs1nrs2'
+    assert demo['setup_selection'] == {
+        'Pre-extraction': ['TSOVORE'], 'Extraction': ['SOSSISSE']}
+    assert demo['observations'] == [dict(pid=1366, obsnumber=3)]
+    assert demo['sources']
+    assert not ({'key', 'project', 'id', 'instmode'} & set(demo))
+    assert demo['description']
 
 
 def test_layout_summary_projects_plots(pogos_path: Path) -> None:

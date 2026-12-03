@@ -56,6 +56,11 @@ def test_messlocal_duplicate_prompt_shows_file_details(tmp_path,
 
 
 class _FileInstance:
+    dtype = list
+    path_key = 'PATHS.RAWPATH'
+    fullname = 'SOSSISSE.GENERAL.FILES'
+    relname = fullname
+
     def wrap(self, fileobj):
         return fileobj
 
@@ -79,8 +84,8 @@ class _FileParams(dict):
         self[key] = value
 
 
-def test_stage_messy_local_uses_product_and_reports_missing(tmp_path,
-                                                            monkeypatch):
+def test_stage_messy_local_stages_matches_and_leaves_misses_online(
+        tmp_path, monkeypatch):
     external = tmp_path / 'external' / 'nested'
     external.mkdir(parents=True)
     rate_name = 'jw01366003001_04101_00001-seg001_nrs1_rateints.fits'
@@ -108,9 +113,92 @@ def test_stage_messy_local_uses_product_and_reports_missing(tmp_path,
     missing = FileObject(filelist=['missing_rateints.fits'], source='mast',
                          pid=1366, obsnumber=3, product='rateints', match=[])
     params['SOSSISSE.GENERAL.FILES'] = missing
-    with pytest.raises(file_download.file_sources.FileSourceError,
-                       match='missing_rateints.fits'):
-        file_download.stage_messy_local(params, str(tmp_path / 'external'))
+    updates = file_download.stage_messy_local(
+        params, str(tmp_path / 'external'))
+    assert updates == dict()
+    assert not (Path(cache_dir) / 'missing_rateints.fits').exists()
+
+
+def test_setup_downloads_missing_demolocal_falls_back_online(tmp_path,
+                                                            monkeypatch):
+    external = tmp_path / 'external'
+    external.mkdir()
+    fileobj = FileObject(filelist='flat.fits', source='pogos',
+                         url='https://example.test/pogos/soss/',
+                         flavour='soss')
+    params = _FileParams({
+        'GLOBAL.DATA_PATH': str(tmp_path / 'pogos'),
+        'GLOBAL.LOCAL_DOWNLOAD_DATA': str(external),
+        'GLOBAL.DEMO_SCAN_LOCAL_DATA': True,
+        'GLOBAL.DEMO_SYMLINK_DATA': False,
+        'GLOBAL.YAML_FILE': None,
+        'SOSSISSE.GENERAL.FILES': fileobj,
+    })
+    calls = []
+
+    def download(url, localpath):
+        calls.append(url)
+        Path(localpath).write_bytes(b'flat')
+
+    monkeypatch.setattr(file_download, 'enabled_file_keys',
+                        lambda in_params: ['SOSSISSE.GENERAL.FILES'])
+    monkeypatch.setattr(file_download, 'chained_keys', lambda in_params: [])
+    monkeypatch.setattr(file_download, 'module_directory',
+                        lambda *args: str(tmp_path / 'project'))
+    monkeypatch.setattr(file_download.custom_const_classes, 'get_fileobj',
+                        lambda value: value)
+    monkeypatch.setattr(file_download.file_sources, 'download_url', download)
+    monkeypatch.setattr(file_download, 'WLOG', lambda *args, **kwargs: None)
+
+    file_download.setup_downloads(params, ask=False)
+
+    assert calls == ['https://example.test/pogos/soss/flat.fits']
+    cached = tmp_path / 'pogos' / 'downloads' / 'pogos' / 'soss'
+    assert (cached / 'flat.fits').read_bytes() == b'flat'
+
+
+def test_setup_downloads_missing_demolocal_falls_back_to_mast(tmp_path,
+                                                              monkeypatch):
+    external = tmp_path / 'external'
+    external.mkdir()
+    filename = 'jw01366003001_nrs1_rateints.fits'
+    fileobj = FileObject(filelist=filename, source='mast', pid=1366,
+                         obsnumber=3, product='rateints', match=[])
+    params = _FileParams({
+        'GLOBAL.DATA_PATH': str(tmp_path / 'pogos'),
+        'GLOBAL.LOCAL_DOWNLOAD_DATA': str(external),
+        'GLOBAL.DEMO_SCAN_LOCAL_DATA': True,
+        'GLOBAL.DEMO_SYMLINK_DATA': False,
+        'GLOBAL.YAML_FILE': None,
+        'SOSSISSE.GENERAL.FILES': fileobj,
+    })
+    calls = []
+
+    def fetch(params, fileobj, directory, cache_dir=None,
+              download_dir=None):
+        calls.append((fileobj.pid, fileobj.obsnumber))
+        Path(cache_dir).mkdir(parents=True, exist_ok=True)
+        (Path(cache_dir) / filename).write_bytes(b'mast')
+        file_download.file_sources.link_file(
+            params, str(Path(cache_dir) / filename),
+            str(Path(directory) / filename))
+        return [filename]
+
+    monkeypatch.setattr(file_download, 'enabled_file_keys',
+                        lambda in_params: ['SOSSISSE.GENERAL.FILES'])
+    monkeypatch.setattr(file_download, 'chained_keys', lambda in_params: [])
+    monkeypatch.setattr(file_download, 'module_directory',
+                        lambda *args: str(tmp_path / 'project'))
+    monkeypatch.setattr(file_download.custom_const_classes, 'get_fileobj',
+                        lambda value: value)
+    monkeypatch.setattr(file_download.file_sources, 'fetch_mast', fetch)
+    monkeypatch.setattr(file_download, 'WLOG', lambda *args, **kwargs: None)
+
+    file_download.setup_downloads(params, ask=False)
+
+    assert calls == [(1366, 3)]
+    cached = tmp_path / 'pogos' / 'downloads' / 'mast' / '01366003'
+    assert (cached / filename).read_bytes() == b'mast'
 
 
 def test_pogos_setup_main_orchestrates_setup_steps(monkeypatch):

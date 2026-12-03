@@ -19,6 +19,7 @@ dependencies = [
         # "crds==12.1.1",
         "numpy==2.3.3",
         "astropy==7.2.0",
+        "astroquery==0.4.11",
         "corner==2.2.3",
         # batman-package on PyPI uses NPY_1_7_API_VERSION which breaks numpy 2.x on macOS.
         # PR#70 fixed this (NPY_2_0_API_VERSION) but was never released to PyPI.

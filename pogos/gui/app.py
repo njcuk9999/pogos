@@ -187,6 +187,9 @@ class PogosGuiApp(webapp.GuiApp):
         #   probe starts with the gui so they are ready when Setup opens
         self.demo_counts: Optional[Dict[str, Any]] = None
         self.demo_counts_lock = threading.Lock()
+        # one user-facing row per registered demo (Docs tab), shared with
+        # the preload process so it is ready with the setup demo lists
+        self.demo_catalog: Optional[Dict[str, Any]] = None
         # every demo list of every step selection (setup section 5) and
         #   the demo counts: one probe started with the gui (its modes run
         #   in parallel); once demo_ready is set a selection missing from
@@ -228,6 +231,8 @@ class PogosGuiApp(webapp.GuiApp):
             with self.demo_counts_lock:
                 if self.demo_counts is None:
                     self.demo_counts = dict(counts=result['counts'])
+                if self.demo_catalog is None:
+                    self.demo_catalog = result.get('catalog')
         finally:
             self.demo_ready.set()
 
@@ -345,6 +350,7 @@ class PogosGuiApp(webapp.GuiApp):
         get('/api/pogos/setup_choices',
             lambda req: webapp.Response.json(commands.setup_choices()))
         get('/api/pogos/demos', self.api_demos)
+        get('/api/pogos/demo_catalog', self.api_demo_catalog)
         get('/api/pogos/demo_counts', self.api_demo_counts)
         get('/api/pogos/yaml_files', self.api_yaml_files)
         get('/api/pogos/param_info', self.api_param_info)
@@ -1296,6 +1302,24 @@ class PogosGuiApp(webapp.GuiApp):
                 self.demo_cache[key] = result
             return webapp.Response.json(self.demo_cache[key])
 
+    def api_demo_catalog(self, request: webapp.Request) -> webapp.Response:
+        """
+        GET /api/pogos/demo_catalog: every registered demo for the Docs tab
+
+        :param request: Request, the request
+
+        :return: Response, json (see probe.probe_demo_catalog)
+        """
+        _ = request
+        self.demo_ready.wait(PROBE_TIMEOUT)
+        with self.demo_counts_lock:
+            if self.demo_catalog is None:
+                result = self._run_probe(['demo-catalog'])
+                if 'error' in result:
+                    return webapp.Response.error(result['error'])
+                self.demo_catalog = result
+            return webapp.Response.json(self.demo_catalog)
+
     def api_demo_counts(self, request: webapp.Request) -> webapp.Response:
         """
         GET /api/pogos/demo_counts: the number of demos (object x flavour
@@ -1834,7 +1858,7 @@ class PogosGuiApp(webapp.GuiApp):
             if not os.path.isdir(external):
                 raise commands.CommandError('The external data directory '
                                             'does not exist: ' + external)
-            args.append('--messlocal={0}'.format(external))
+            args.append('--demolocal={0}'.format(external))
         return args
 
     def _alldemos_stream_args(self, form: Dict[str, Any]) -> List[str]:

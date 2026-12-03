@@ -283,6 +283,73 @@ input[data-param], select[data-param], textarea[data-param] { cursor: auto; }
             line-height: 1.55; background: var(--panel2); padding: 12px;
             border-radius: 7px; border: 1px solid var(--border); }
 
+/* ---- available demo catalog ---- */
+#docs-demos-view { padding: 0; overflow: hidden; }
+.demo-catalog-filters { display: grid; grid-template-columns:
+    minmax(170px, .75fr) minmax(150px, .6fr) minmax(210px, 1fr)
+    minmax(240px, 1.2fr); gap: 10px; padding: 12px 14px;
+    background: var(--panel2); border-bottom: 1px solid var(--border); }
+.demo-catalog-filters .field { min-width: 0; }
+.demo-catalog-filters .field-label { margin-top: 0; }
+.demo-catalog-filters select, .demo-catalog-filters input { width: 100%; }
+.demo-catalog-summary { padding: 8px 14px 2px; }
+.demo-catalog-table { width: 100%; font-size: 12.5px; border-collapse: collapse; }
+.demo-catalog-table th { position: sticky; top: 0; z-index: 1;
+    background: var(--panel3); color: var(--muted); font-size: 11px;
+    text-transform: uppercase; letter-spacing: .3px; text-align: left;
+    padding: 8px 10px; border-bottom: 1px solid var(--border); }
+.demo-catalog-table td { padding: 10px; border-bottom: 1px solid var(--border2);
+    vertical-align: middle; }
+.demo-catalog-row:hover td { background: var(--row-hover); }
+.demo-catalog-row > td:first-child { min-width: 180px; max-width: 300px; }
+.demo-catalog-row > td:nth-child(2) { white-space: nowrap; }
+.demo-catalog-row > td:nth-child(4) { white-space: nowrap; }
+.demo-flavours { display: flex; flex-wrap: wrap; gap: 4px; }
+.demo-expand-cell { width: 150px; text-align: right; }
+.demo-row-actions { display: flex; gap: 5px; align-items: center;
+    justify-content: flex-end; }
+.demo-row-actions .primary { white-space: nowrap; }
+.demo-expand { width: 28px; height: 28px; padding: 0; border-radius: 50%;
+    font-size: 18px; line-height: 24px; color: var(--accent); }
+.demo-detail-row td { background: var(--panel2); padding: 14px 18px; }
+.demo-detail-head { font-size: 11px; font-weight: 700; color: var(--muted);
+    text-transform: uppercase; letter-spacing: .3px; margin-bottom: 8px; }
+.demo-detail-row .demo-source + .demo-source { margin-top: 10px; padding-top: 10px;
+    border-top: 1px dashed var(--border); }
+.demo-source ul { display: flex; flex-wrap: wrap; gap: 4px 14px;
+    margin: 5px 0 0 16px; padding: 0; }
+.demo-source li { max-width: 100%; word-break: break-all; }
+
+@media (max-width: 900px) {
+    .demo-catalog-filters { grid-template-columns: 1fr 1fr; }
+    .demo-catalog-table th:nth-child(2), .demo-catalog-table td:nth-child(2) {
+        display: none;
+    }
+}
+@media (max-width: 620px) {
+    .demo-catalog-filters { grid-template-columns: 1fr; }
+    .demo-catalog-table, .demo-catalog-table tbody { display: block; }
+    .demo-catalog-table thead { display: none; }
+    .demo-catalog-row { position: relative; display: grid;
+        grid-template-columns: minmax(0, 1fr) auto; gap: 3px 12px;
+        padding: 12px 10px; border-bottom: 1px solid var(--border); }
+    .demo-catalog-table .demo-catalog-row td { display: block; width: auto;
+        min-width: 0; max-width: none; padding: 0; border: 0; }
+    .demo-catalog-row > td:first-child { grid-column: 1 / -1;
+        padding-right: 38px !important; margin-bottom: 7px; }
+    .demo-catalog-row > td:nth-child(2) { display: block; grid-column: 1; }
+    .demo-catalog-row > td:nth-child(2)::before { content: 'Instrument: ';
+        color: var(--muted); }
+    .demo-catalog-row > td:nth-child(3) { grid-column: 2; }
+    .demo-catalog-row > td:nth-child(4) { display: block; grid-column: 1; }
+    .demo-catalog-row > td:nth-child(4)::before { content: 'PID / Obs: ';
+        color: var(--muted); }
+    .demo-catalog-row > td:nth-child(5) { grid-column: 1 / -1; margin-top: 6px; }
+    .demo-catalog-row > td:nth-child(6) { grid-column: 1 / -1; margin-top: 8px; }
+    .demo-row-actions { justify-content: flex-start; }
+    .demo-detail-row, .demo-detail-row td { display: block; width: 100%; }
+}
+
 /* ---- setup demos: one card each ---- */
 .demo-filter-row { margin: 10px 0; }
 .demo-filter-row input[type=search] { flex: 1; max-width: 520px; }

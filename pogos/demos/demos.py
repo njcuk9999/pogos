@@ -177,7 +177,9 @@ class PogoDemo():
 
         :return: dict, the mapping form of the file constant
         """
-        value = dict(filelist=filelist, source='pogos', url=self.url)
+        instrument_mode = str(self.instrument).strip().lower()
+        value = dict(filelist=filelist, source='pogos', url=self.url,
+                     instrument_mode=instrument_mode)
         if product is not None:
             value['product'] = product
         value.update(extras)

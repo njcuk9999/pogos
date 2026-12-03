@@ -11,7 +11,7 @@ from pogos.gui import downloads
 
 def make_cache(root):
     """A POGOS path with one cached MAST file linked from two projects."""
-    cached = root / 'downloads' / 'mast' / 'jw01366' / 'o001'
+    cached = root / 'downloads' / 'mast' / '01366001'
     cached.mkdir(parents=True)
     data = cached / 'jw01366001001_nis_rateints.fits'
     data.write_text('data')
@@ -23,7 +23,7 @@ def make_cache(root):
         os.symlink(str(data), str(link))
         links[str(link)] = 'SOSSISSE.GENERAL.FILES'
     # the record written by aperocore.constants.file_sources (B unknown)
-    meta = root / 'downloads' / '.meta' / 'mast' / 'jw01366' / 'o001'
+    meta = root / 'downloads' / '.meta' / 'mast' / '01366001'
     meta.mkdir(parents=True)
     del links[str(root / 'projects' / 'B' / 'sossisse' / 'inputs'
                   / data.name)]
@@ -40,6 +40,7 @@ def test_list_downloads_joins_records_and_links(tmp_path):
     item = out['files'][0]
     assert item['path'] == str(data)
     assert item['source'] == 'mast'
+    assert item['rel'] == os.path.join('mast', '01366001', data.name)
     # the type comes from the file name when not recorded
     assert item['product'] == 'rateints'
     assert item['downloaded'] == 123.0

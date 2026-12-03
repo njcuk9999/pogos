@@ -335,11 +335,12 @@ def setup_command(pogos_path: str, form: Dict[str, Any]
     download = str(form.get('download') or 'run')
     if download == 'local':
         local = str(form.get('demolocal')).strip()
-        arg = '--messlocal' if form.get('messlocal') else '--demolocal'
-        args.append('{0}={1}'.format(
-            arg, os.path.realpath(os.path.expanduser(local))))
+        args.append('--demolocal={0}'.format(
+            os.path.realpath(os.path.expanduser(local))))
         # bools are parsed with bool() - only ever pass True
-        if form.get('demosymlink') and not form.get('messlocal'):
+        if form.get('messlocal'):
+            args.append('--demoscan=True')
+        elif form.get('demosymlink'):
             args.append('--demosymlink=True')
     else:
         args.append('--download={0}'.format(download))

@@ -77,6 +77,77 @@ def probe_demos(instmode: str, steps: List[str]) -> Dict[str, Any]:
     return dict(instmode=instmode, steps=steps, demos=out)
 
 
+def probe_demo_catalog() -> Dict[str, Any]:
+    """
+    Describe every registered demo without exposing setup internals.
+
+    :return: dict(demos=list of instrument, mode, object, description,
+             flavours, pid, obsnumber and sources)
+    """
+    from aperocore.constants import custom_const_classes
+    from pogos import demos as demo_module
+    from pogos.core import definitions
+    from pogos.core import file_download
+
+    run_keys = {step.name: step.run_key for step in definitions.RED_STEPS}
+    out: List[Dict[str, Any]] = []
+    for instmode, demo_classes in demo_module.DEMOS.items():
+        for demo_key, demo_class in demo_classes.items():
+            demo = demo_class()
+            flavours = []
+            selection: Dict[str, List[str]] = dict()
+            source_demo = demo_class()
+            for redstep, methods in demo.redsteps.items():
+                step_name = redstep.split(':', 1)[1]
+                check_demo = demo_class()
+                for method in methods:
+                    method.__func__(check_demo)
+                run_key = run_keys.get(step_name)
+                if run_key and check_demo.cdict.storage[run_key].value is True:
+                    flavours.append(step_name)
+                    level_name = redstep.split(':', 1)[0]
+                    selection.setdefault(level_name, []).append(step_name)
+                for method in methods:
+                    method.__func__(source_demo)
+
+            values = {key: const.value
+                      for key, const in source_demo.cdict.storage.items()}
+            chained = set(file_download.chained_keys(values))
+            sources = []
+            observations = set()
+            for key, const in source_demo.cdict.storage.items():
+                if key in chained or const.value is None:
+                    continue
+                if not isinstance(const,
+                                  custom_const_classes.FileObjectConst):
+                    continue
+                fileobj = const.parse(const.value)
+                if fileobj is None:
+                    continue
+                pid = fileobj.pid if fileobj.source == 'mast' else None
+                obsnumber = (fileobj.obsnumber
+                             if fileobj.source == 'mast' else None)
+                if pid is not None:
+                    observations.add((pid, obsnumber))
+                sources.append(dict(
+                    key=key, source=fileobj.source, pid=pid,
+                    obsnumber=obsnumber, product=fileobj.product,
+                    files=list(fileobj.files or []),
+                    urls=list(fileobj.get_urls())))
+            parts = instmode.split('.')
+            out.append(dict(instrument='.'.join(parts[:-1]), mode=parts[-1],
+                            object=demo.get_prop('object'),
+                            title=demo.get_prop('title'),
+                            description=demo.get_prop('description'),
+                            keywords=list(demo.get_prop('keywords') or []),
+                            flavours=flavours, setup_key=demo_key,
+                            setup_selection=selection, observations=[
+                                dict(pid=pid, obsnumber=obsnumber)
+                                for pid, obsnumber in sorted(observations)],
+                            sources=sources))
+    return dict(demos=out)
+
+
 def probe_demo_counts() -> Dict[str, Any]:
     """
     Count the demos of every instrument mode: each object counts once per
@@ -185,7 +256,8 @@ def probe_demos_all(instmodes: List[str]) -> Dict[str, Any]:
     else:
         for mode in todo:
             out.update(_mode_demos(mode))
-    return dict(instmodes=instmodes, counts=counts, demos=out)
+    return dict(instmodes=instmodes, counts=counts, demos=out,
+                catalog=probe_demo_catalog())
 
 
 def _load_yaml_params(yaml_file: str) -> Any:
@@ -577,7 +649,8 @@ def main(argv: List[str]) -> int:
     :return: int, the exit code (0 = success)
     """
     parser = argparse.ArgumentParser(description='POGOS gui probes')
-    parser.add_argument('probe', choices=['demos', 'demo-counts', 'demos-all',
+    parser.add_argument('probe', choices=['demos', 'demo-catalog',
+                                          'demo-counts', 'demos-all',
                                           'yaml-files',
                                           'reset-preview', 'params',
                                           'algorithms'])
@@ -596,6 +669,8 @@ def main(argv: List[str]) -> int:
                                       args.instmode.split(',') if mode])
         elif args.probe == 'demo-counts':
             result = probe_demo_counts()
+        elif args.probe == 'demo-catalog':
+            result = probe_demo_catalog()
         elif args.probe == 'params':
             result = probe_params()
         elif args.probe == 'algorithms':

@@ -12,8 +12,9 @@ when an earlier reduction level is enabled in the same run - it will be
 produced by that step instead (e.g. TSOVORE -> SOSSISSE).
 
 Online files are kept once in {GLOBAL.DATA_PATH}/downloads/ (see
-aperocore.constants.file_sources) and symlinked into the run directories;
-files already there are linked instead of downloaded again.
+aperocore.constants.file_sources) under mast/{pid}{obsnumber} or
+pogos/{instrument_mode} and symlinked into the run directories; files already
+there are linked instead of downloaded again.
 
 Created on 2026-11-25
 
@@ -258,7 +259,6 @@ def stage_messy_local(params: ParamDict, root: str,
     skip = set(key.upper() for key in chained_keys(params))
     operations: List[Tuple[str, str, Any, str]] = []
     inferred: Dict[str, Tuple[Any, List[str]]] = dict()
-    missing = []
     for key in enabled_file_keys(params):
         if key.upper() in skip:
             continue
@@ -268,16 +268,16 @@ def stage_messy_local(params: ParamDict, root: str,
         names = _external_names(fileobj, index)
         cache_dir = file_sources.cache_directory(download_dir, fileobj)
         if cache_dir is None:
-            missing.append('{0}: cannot determine its download cache'.format(
-                key))
+            msg = '{0}: cannot determine a cache directory for local staging'
+            WLOG(params, 'warning', msg.format(key))
             continue
         if len(fileobj.files) == 0 and fileobj.source == 'mast':
             if not names:
                 label = 'jw{0}{1}, product {2}'.format(
                     str(fileobj.pid).zfill(5),
                     str(fileobj.obsnumber).zfill(3), fileobj.product)
-                missing.append('{0}: no external files match {1}'.format(
-                    key, label))
+                msg = '{0}: no local files match {1}; will try MAST'
+                WLOG(params, 'info', msg.format(key, label))
                 continue
             inferred[key] = (fileobj, names)
         for name in names:
@@ -286,22 +286,19 @@ def stage_messy_local(params: ParamDict, root: str,
                 continue
             candidates = index.get(name, [])
             if len(candidates) == 0:
-                missing.append('{0}: {1} was not found below {2}'.format(
-                    key, name, root))
+                msg = '{0}: {1} not found locally; will try {2}'
+                WLOG(params, 'info',
+                     msg.format(key, name, fileobj.source.upper()))
             elif len(candidates) > 1:
                 selected = _choose_external(name, candidates)
                 if selected is None:
-                    details = '; '.join(_file_details(path)
-                                        for path in sorted(candidates))
-                    missing.append('{0}: no selection made for {1}: {2}'.format(
-                        key, name, details))
+                    msg = '{0}: no local choice for {1}; will try {2}'
+                    WLOG(params, 'info',
+                         msg.format(key, name, fileobj.source.upper()))
                 else:
                     operations.append((key, selected, fileobj, target))
             else:
                 operations.append((key, candidates[0], fileobj, target))
-    if missing:
-        raise file_sources.FileSourceError(
-            'External data is incomplete:\n  ' + '\n  '.join(missing))
     for _, source, fileobj, target in operations:
         _link_external(params, source, target)
         file_sources.record_download(download_dir, target, fileobj, 'local',
@@ -421,7 +418,7 @@ def setup_downloads(params: ParamDict, ask: bool = True) -> Dict[str, Any]:
     """
     Setup-time handling of online input files
 
-    Uses GLOBAL.LOCAL_DOWNLOAD_DATA, GLOBAL.MESSY_LOCAL_DATA and
+    Uses GLOBAL.LOCAL_DOWNLOAD_DATA, GLOBAL.DEMO_SCAN_LOCAL_DATA and
     GLOBAL.DEMO_SYMLINK_DATA if set, otherwise asks the user whether to
     download now or at the first run.
 
@@ -431,17 +428,16 @@ def setup_downloads(params: ParamDict, ask: bool = True) -> Dict[str, Any]:
     :return: dict, key -> new yaml value for updated keys
     """
     demolocal_value = params.get('GLOBAL.LOCAL_DOWNLOAD_DATA', None)
-    messlocal_value = params.get('GLOBAL.MESSY_LOCAL_DATA', None)
     yaml_value = params.get('GLOBAL.YAML_FILE', None)
     demolocal = None if demolocal_value is None else str(demolocal_value)
-    messlocal = None if messlocal_value is None else str(messlocal_value)
     yaml_file = None if yaml_value is None else str(yaml_value)
     demosymlink = bool(params.get('GLOBAL.DEMO_SYMLINK_DATA', False))
-    if demolocal is not None and messlocal is not None:
-        WLOG(params, 'error', 'Use only one of --demolocal and --messlocal')
-    if messlocal is not None:
+    demoscan = bool(params.get('GLOBAL.DEMO_SCAN_LOCAL_DATA', False))
+    if demoscan and demolocal is None:
+        WLOG(params, 'error', '--demoscan requires --demolocal')
+    if demoscan and demolocal is not None:
         try:
-            stage_messy_local(params, messlocal, yaml_file=yaml_file)
+            stage_messy_local(params, demolocal, yaml_file=yaml_file)
         except file_sources.FileSourceError as error:
             emsg = str(error)
         else:

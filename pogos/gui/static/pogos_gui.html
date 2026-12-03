@@ -35,6 +35,7 @@ XX_CORE_HEAD_XX
     </div>
     <div id="tabbar">
         <button id="tab-btn-info" onclick="GUI.setTab('info')">Info</button>
+        <button id="tab-btn-demos" onclick="GUI.setTab('demos')">Demos</button>
         <button id="tab-btn-setup" onclick="GUI.setTab('setup')">Setup</button>
         <button id="tab-btn-edit" onclick="GUI.setTab('edit')">Edit</button>
         <button id="tab-btn-run" onclick="GUI.setTab('run')">Run</button>
@@ -79,17 +80,52 @@ XX_INFO_XX
 </div>
 
 <!-- ===================================================================
+     Demos
+     =================================================================== -->
+<div id="tab-demos" class="tabpage">
+<div class="tabdesc">Browse every registered demo by instrument mode and
+object. Start a setup directly from any row to preload its instrument,
+mode, flavours, and demo selection.</div>
+<div id="docs-demos-view" class="section-card">
+<div class="demo-catalog-filters">
+<div class="field"><label class="field-label" for="docs-demo-instrument">Instrument</label>
+<select id="docs-demo-instrument"></select></div>
+<div class="field"><label class="field-label" for="docs-demo-mode">Mode</label>
+<select id="docs-demo-mode"></select></div>
+<div class="field grow"><label class="field-label" for="docs-demo-object">Object</label>
+<input id="docs-demo-object" type="search" list="docs-demo-objects"
+       placeholder="Search or choose an object">
+<datalist id="docs-demo-objects"></datalist></div>
+<div class="field grow"><label class="field-label" for="docs-demo-search">Search</label>
+<input id="docs-demo-search" type="search"
+       placeholder="Description, flavour, keyword, PID..."></div>
+</div>
+<div class="demo-catalog-summary muted small" id="docs-demo-count"></div>
+<div class="table-wrap">
+<table class="demo-catalog-table">
+<thead><tr><th>Object</th><th>Instrument</th><th>Mode</th><th>PID / Obs</th>
+<th>Flavours <span class="muted small">(RUN=true)</span></th><th>Actions</th></tr></thead>
+<tbody id="docs-demos-body"></tbody>
+</table>
+</div>
+</div>
+</div>
+
+<!-- ===================================================================
      Setup (pogos_setup)
      =================================================================== -->
 <div id="tab-setup" class="tabpage">
 <div class="tabdesc">Create a new yaml configuration and directory structure
 with <code>pogos_setup</code>. Work through the sections, then press
 <b>Run setup</b>; any remaining questions are asked in the console
-below.</div>
+below. See all available demos <a href="#demos" onclick="GUI.setTab('demos')">
+here</a>.</div>
 
 <div class="section-card step-card" id="setup-sec-1">
 <div class="step-num">1</div>
 <h3>Location and names</h3>
+<div class="muted small">Choose where the analysis lives and the names used
+for its project outputs and yaml configuration.</div>
 <div class="field-row">
 <div class="field grow">
 <label class="field-label" for="setup-data-path">Data path
@@ -127,6 +163,8 @@ below.</div>
 <div class="section-card step-card" id="setup-sec-2">
 <div class="step-num">2</div>
 <h3>Instrument</h3>
+<div class="muted small">Select the observatory instrument used for the
+observation. This narrows the modes and reduction flavours that can run.</div>
 <div id="setup-instruments" class="choice-grid"
      data-param="GLOBAL.INSTRUMENT_SELECT"></div>
 </div>
@@ -135,6 +173,8 @@ below.</div>
 <div class="step-num">3</div>
 <h3>Instrument mode <span class="muted small" id="setup-mode-note">(choose
     an instrument first)</span></h3>
+<div class="muted small">Choose the observing configuration, such as SOSS,
+BOTS PRISM, or BOTS G395H. Each mode has its own supported flavours and demos.</div>
 <div id="setup-modes" class="choice-grid"
      data-param="GLOBAL.INSTRUMENTMODE"></div>
 </div>
@@ -142,8 +182,9 @@ below.</div>
 <div class="section-card step-card disabled" id="setup-sec-4">
 <div class="step-num">4</div>
 <h3>Reduction steps</h3>
-<div class="muted small">Choose one flavour per stage or skip it
-(Post-extraction allows several). At least one stage must run.</div>
+<div class="muted small">Flavours are the processing tools available at each
+stage. Choose one flavour per stage, or skip it; Post-extraction can run
+several flavours. At least one stage must run.</div>
 <div id="setup-steps"></div>
 </div>
 
@@ -151,9 +192,10 @@ below.</div>
 <div class="step-num">5</div>
 <h3>Start from a demo <span class="muted small" id="setup-demo-note">
 </span></h3>
-<div class="muted small">A demo fills in every parameter (and the input
-files) for a known observation - a good starting point even for your own
-data. Choosing a demo also fills in its project name (section 1).</div>
+<div class="muted small">A demo is a tested starting configuration for a
+known observation, including its input data and the selected flavour
+settings. Choose one that matches the data you want to reduce; you can later
+edit its parameters for your own observation.</div>
 <div class="field-row demo-filter-row">
 <input id="setup-demo-filter" type="search"
        placeholder="Filter demos (object, keyword, title)">
@@ -196,7 +238,7 @@ downloaded.</span></span></label>
 </div>
 </div>
 <label class="inline"><input id="setup-messy" type="checkbox"
-    data-param="GLOBAL.MESSY_LOCAL_DATA"> Search this directory
+    data-param="GLOBAL.DEMO_SCAN_LOCAL_DATA"> Search this directory
     recursively (match filenames or JWST program, observation and
     product)</label>
 <label class="inline" data-param="GLOBAL.DEMO_SYMLINK_DATA"><input
@@ -1088,11 +1130,9 @@ plot streams - only browse here to clean up.</div>
      Docs (full constant descriptions)
      =================================================================== -->
 <div id="tab-docs" class="tabpage">
-<div class="tabdesc"><b>Algorithms</b>: the steps every flavour goes through
-(the same steps the Status tab shows for a run), with the code and the
-description of each. <b>Constants</b>: the full description of every POGOS
-constant. Choose a stage and a flavour, then click a step / section to read
-everything inside it, or a single entry to read just that one.</div>
+<div class="tabdesc"><b>Algorithms</b>: the steps every flavour goes through,
+with their code and descriptions. <b>Constants</b>: the full description of
+every POGOS constant.</div>
 <div class="section-card docs-pick">
 <div class="docs-pick-row">
 <span class="segmented docs-menu">
@@ -1102,9 +1142,11 @@ everything inside it, or a single entry to read just that one.</div>
     >Constants</button>
 </span>
 </div>
-<div class="docs-pick-row"><span class="docs-pick-label">Stage</span>
+<div class="docs-pick-row" id="docs-stage-row"><span
+    class="docs-pick-label">Stage</span>
 <div id="docs-stages" class="chip-row"></div></div>
-<div class="docs-pick-row"><span class="docs-pick-label">Flavour</span>
+<div class="docs-pick-row" id="docs-flavour-row"><span
+    class="docs-pick-label">Flavour</span>
 <div id="docs-flavours" class="chip-row"></div></div>
 <div class="docs-pick-row" id="docs-mode-row" style="display:none">
 <span class="docs-pick-label">Instrument mode</span>
@@ -1112,7 +1154,7 @@ everything inside it, or a single entry to read just that one.</div>
 <span class="muted small">(the steps of this flavour depend on it)</span>
 </div>
 </div>
-<div class="files-layout">
+<div class="files-layout" id="docs-reference-view">
 <div class="files-side section-card">
 <select id="docs-flavour" style="display:none"></select>
 <input id="docs-filter" type="search" style="width:100%"
