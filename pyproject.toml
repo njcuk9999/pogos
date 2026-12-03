@@ -56,10 +56,8 @@ pogos_help = "pogos.recipes.pogos_help:main"
 
 [project.optional-dependencies]
 full = ["aperocore @ git+https://github.com/njcuk9999/apero-drs.git@v0.8.running#subdirectory=apero-core",
-        # fleck required until updated to support numpy 2.x
-        "fleck @ git+https://github.com/njcuk9999/fleck.git",
         # eureka miri_firstframe deals with exotic-ld and pastasoss dependencies with numpy 2.x
-        "eureka-bang @ git+https://github.com/kevin218/Eureka.git@miri_firstframe",
+        "eureka-bang @ git+https://github.com/kevin218/Eureka.git",
         "sossisse @ git+https://github.com/njcuk9999/sossisse.git@developer"]
 # dev assumes you are installing aperocore, fleck, eureka and sossisse in editable mode and so does not install them
 dev = ["pytest>=8.0"]

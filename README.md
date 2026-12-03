@@ -250,13 +250,12 @@ cd pogos-bin
 
 git clone git@github.com:njcuk9999/apero-drs.git -b v0.8.running
 
-git clone git@github.com:njcuk9999/fleck.git
-git clone git@github.com:kevin218/Eureka.git -b miri_firstframe
+git clone git@github.com:kevin218/Eureka.git
 
 git clone git@github.com:njcuk9999/sossisse.git -b developer
 git clone git@github.com:njcuk9999/pogos.git -b developer
 
-pip install -U -e './apero-drs/apero-core' -e './fleck' -e './Eureka' -e './sossisse[dev]' -e './pogos[dev]'
+pip install -U -e './apero-drs/apero-core' -e './Eureka' -e './sossisse[dev]' -e './pogos[dev]'
 
 
 ```
@@ -276,14 +275,13 @@ source pogos-env/bin/activate
 
 git clone git@github.com:njcuk9999/apero-drs.git -b v0.8.running
 
-git clone git@github.com:njcuk9999/fleck.git
-git clone git@github.com:kevin218/Eureka.git -b miri_firstframe
+git clone git@github.com:kevin218/Eureka.git
 
 git clone git@github.com:njcuk9999/sossisse.git -b developer
 git clone git@github.com:njcuk9999/pogos.git -b developer
 
 
-pip install -U -e './apero-drs/apero-core' -e './fleck' -e './Eureka' './sossisse[dev]' './pogos[dev]'
+pip install -U -e './apero-drs/apero-core' -e './Eureka' './sossisse[dev]' './pogos[dev]'
 
 ```
 
