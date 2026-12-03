@@ -37,6 +37,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from typing import Any, Dict, List, Optional
@@ -1488,7 +1489,8 @@ class PogosGuiApp(webapp.GuiApp):
         if action == 'setup':
             return commands.setup_command(self.path, form)
         if action == 'edit':
-            return commands.edit_command(yaml_path)
+            answers = form if form.get('interactive') is False else None
+            return commands.edit_command(yaml_path, answers)
         if action == 'run':
             return commands.run_command(yaml_path, accept_old, stream)
         if action in ['config_check', 'config_fix']:
@@ -1558,11 +1560,31 @@ class PogosGuiApp(webapp.GuiApp):
         missing = self._need_path()
         if missing is not None:
             return missing
+        body = dict(request.body or {})
+        temporary_yaml = None
         try:
-            built = self._build('edit', request.body)
+            if 'text' in body:
+                text = body.pop('text')
+                if not isinstance(text, str):
+                    raise commands.CommandError('Edited YAML must be text')
+                yaml_dir = os.path.join(str(self.path), 'yamls')
+                os.makedirs(yaml_dir, exist_ok=True)
+                handle = tempfile.NamedTemporaryFile(
+                    mode='w', encoding='utf-8', suffix='.yaml',
+                    prefix='.pogos-edit-', dir=yaml_dir, delete=False)
+                with handle:
+                    handle.write(text)
+                temporary_yaml = handle.name
+                body['yaml'] = temporary_yaml
+            built = self._build('edit', body)
         except commands.CommandError as error:
+            if temporary_yaml is not None:
+                os.unlink(temporary_yaml)
             return webapp.Response.error(str(error))
-        return self._start('edit', 'edit', built)
+        on_done = (lambda _code: os.path.exists(temporary_yaml) and
+                   os.unlink(temporary_yaml)) if temporary_yaml else None
+        return self._start('edit', 'edit', built, interactive=False,
+                           on_done=on_done)
 
     # -------------------------------------------------------------------------
     # run routes
@@ -1803,6 +1825,16 @@ class PogosGuiApp(webapp.GuiApp):
             args.append('--reset')
         if form.get('all'):
             args.append('--all')
+        if form.get('messlocal'):
+            external = str(form.get('external_data') or '').strip()
+            if not external:
+                raise commands.CommandError('Enter the external data '
+                                            'directory')
+            external = os.path.realpath(os.path.expanduser(external))
+            if not os.path.isdir(external):
+                raise commands.CommandError('The external data directory '
+                                            'does not exist: ' + external)
+            args.append('--messlocal={0}'.format(external))
         return args
 
     def _alldemos_stream_args(self, form: Dict[str, Any]) -> List[str]:
@@ -1923,7 +1955,7 @@ class PogosGuiApp(webapp.GuiApp):
                      gui_args,
                      display=shlex.join(['pogos_run_demos'] + args),
                      env=dict())
-        return self._start('developer', 'alldemo', built, interactive=False)
+        return self._start('developer', 'alldemo', built, interactive=True)
 
     # -------------------------------------------------------------------------
     # plots / projects routes

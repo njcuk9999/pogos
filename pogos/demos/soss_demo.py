@@ -45,7 +45,7 @@ class SossTrappist1bDemo(demos.PogoDemo):
         #  title and id)
         self.tflavours = []
         # POGOS data server directory (for files with source: pogos)
-        self.url = 'http://206.12.93.77/ari/data/pogos/demos/soss/'
+        self.url = demos.pogos_data_urls('soss')
         self.download = dict()
         self.redsteps = dict()
 
@@ -443,7 +443,7 @@ class SossWasp39bDemo(demos.PogoDemo):
         #  title and id)
         self.tflavours = []
         # POGOS data server directory (for files with source: pogos)
-        self.url = 'http://206.12.93.77/ari/data/pogos/demos/soss/'
+        self.url = demos.pogos_data_urls('soss')
         self.download = dict()
         self.redsteps = dict()
 
@@ -679,7 +679,7 @@ class SossHatP11bDemo(demos.PogoDemo):
         #  title and id)
         self.tflavours = []
         # POGOS data server directory (for files with source: pogos)
-        self.url = 'http://206.12.93.77/ari/data/pogos/demos/soss/'
+        self.url = demos.pogos_data_urls('soss')
         self.download = dict()
         self.redsteps = dict()
 

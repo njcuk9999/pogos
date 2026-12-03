@@ -9,6 +9,8 @@ Created on 2024-10-29 at 09:32
 
 @author: cook
 """
+import base64
+import json
 import sys
 from pathlib import Path
 
@@ -56,9 +58,35 @@ WLOG = drs_log.wlog
 # =============================================================================
 # Define functions
 # =============================================================================
+def _pop_gui_edit_args(argv):
+    """Remove and decode the GUI's complete non-interactive answer set."""
+    prefix = '--gui_edit='
+    matches = [arg[len(prefix):] for arg in argv if arg.startswith(prefix)]
+    argv[:] = [arg for arg in argv if not arg.startswith(prefix)]
+    if not matches:
+        return None
+    if len(matches) != 1:
+        raise SystemExit('pogos_edit accepts only one --gui_edit argument.')
+    try:
+        decoded = base64.urlsafe_b64decode(matches[0].encode('ascii'))
+        answers = json.loads(decoded.decode('utf-8'))
+    except (ValueError, UnicodeError, json.JSONDecodeError) as error:
+        raise SystemExit('Invalid --gui_edit argument: {0}'.format(error))
+    if not isinstance(answers, dict):
+        raise SystemExit('Invalid --gui_edit argument: expected an object.')
+    required = {'project_name', 'description', 'required_params'}
+    if not required.issubset(answers):
+        raise SystemExit('Invalid --gui_edit argument: missing answers.')
+    if not isinstance(answers['required_params'], dict):
+        raise SystemExit('Invalid --gui_edit argument: parameter answers '
+                         'must be an object.')
+    return answers
+
+
 def main(**kwargs):
     # print splash
     general.start_splash('POGOS Edit')
+    gui_answers = _pop_gui_edit_args(sys.argv)
     # listing functionality
     if startup.quick_args(sys.argv): return
     # get other configs (either internal like SORBET or external like SOSSISSE)
@@ -86,29 +114,29 @@ def main(**kwargs):
         WLOG(params, '', '    - {0} = {1}'.format(variable, params[variable]),
              colour='magenta', no_timestamp=True)
 
-    # Ask user if this setup is okay
-    prompt = ('\nPlease check the above values. '
-              '\n\nIs this the correct demo file you wish to copy and modify? '
-              '\n\nIf you answer "no" we will exit now.')
-    # get the new description
-    valid_start = drs_text.user_input(prompt, dtype='YN', required=True)
-    # deal with exiting here
-    if not valid_start:
-        # print splash
-        general.end_splash()
-        return
+    if gui_answers is None:
+        prompt = ('\nPlease check the above values. '
+                  '\n\nIs this the correct demo file you wish to copy and modify? '
+                  '\n\nIf you answer "no" we will exit now.')
+        valid_start = drs_text.user_input(prompt, dtype='YN', required=True)
+        if not valid_start:
+            general.end_splash()
+            return
 
     # -------------------------------------------------------------------------
     # question: new description
     # -------------------------------------------------------------------------
     # this is common to all sub-modules
     # ---------------------------------------------------------------------
-    params = startup.copy_ask_description(params)
+    description = None if gui_answers is None else gui_answers['description']
+    params = startup.copy_ask_description(params, description=description)
 
     # -------------------------------------------------------------------------
     # question: new project name
     # -------------------------------------------------------------------------
-    params = startup.copy_ask_project_name(params)
+    project_name = (None if gui_answers is None else
+                    gui_answers['project_name'])
+    params = startup.copy_ask_project_name(params, project_name=project_name)
 
     # -------------------------------------------------------------------------
     # clear out files
@@ -118,7 +146,10 @@ def main(**kwargs):
     # -------------------------------------------------------------------------
     # Ask for required parameters in modules
     # -------------------------------------------------------------------------
-    params = startup.copy_ask_req_module_params(params)
+    required_params = (None if gui_answers is None else
+                       gui_answers['required_params'])
+    params = startup.copy_ask_req_module_params(
+        params, values=required_params)
 
     # -------------------------------------------------------------------------
     # setup using parameters (same as pogos_setup)

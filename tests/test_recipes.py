@@ -1,12 +1,116 @@
 from importlib import import_module
+from pathlib import Path
+
+import pytest
+
+from aperocore.constants.custom_const_classes import FileObject
 
 from pogos.recipes import pogos_run
 from pogos.recipes import pogos_setup
 from pogos.core import definitions
+from pogos.core import file_download
 
 
 def _load_backends(names):
     return {name: import_module(f'pogos.{name}') for name in names}
+
+
+def test_external_names_uses_mast_pid_observation_and_product():
+    fileobj = FileObject(source='mast', pid=1366, obsnumber=3,
+                         product='rateints', match=[])
+    index = {
+        'jw01366003001_04101_00001-seg001_nrs1_rateints.fits': ['rate'],
+        'jw01366003001_04101_00001-seg001_nrs1_x1dints.fits': ['wave'],
+        'jw01366002001_04101_00001-seg001_nrs1_rateints.fits': ['other'],
+    }
+
+    found = file_download._external_names(fileobj, index)
+
+    assert found == ['jw01366003001_04101_00001-seg001_nrs1_rateints.fits']
+
+
+def test_messlocal_duplicate_prompt_shows_file_details(tmp_path,
+                                                      monkeypatch):
+    first = tmp_path / 'old' / 'duplicate_rateints.fits'
+    second = tmp_path / 'new' / 'duplicate_rateints.fits'
+    first.parent.mkdir()
+    second.parent.mkdir()
+    first.write_bytes(b'a')
+    second.write_bytes(b'b' * 2048)
+    prompts = []
+
+    def choose(prompt):
+        prompts.append(prompt)
+        return '2'
+
+    monkeypatch.setattr('builtins.input', choose)
+
+    choices = file_download.resolve_messlocal_duplicates(str(tmp_path))
+
+    sorted_paths = sorted([str(first), str(second)])
+    assert choices[first.name] == sorted_paths[1]
+    assert str(first) in prompts[0]
+    assert str(second) in prompts[0]
+    assert 'modified' in prompts[0]
+    assert '2.0 KB' in prompts[0]
+
+
+class _FileInstance:
+    def wrap(self, fileobj):
+        return fileobj
+
+    def yaml_value(self, value):
+        return value.to_dict()
+
+
+class _FileParams(dict):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.instances = {'SOSSISSE.GENERAL.FILES': _FileInstance()}
+
+    def rget(self, key, required=False):
+        value = self.get(key)
+        if required and value is None:
+            raise KeyError(key)
+        return value
+
+    def set(self, key, value, source=None, instance=None):
+        _ = source, instance
+        self[key] = value
+
+
+def test_stage_messy_local_uses_product_and_reports_missing(tmp_path,
+                                                            monkeypatch):
+    external = tmp_path / 'external' / 'nested'
+    external.mkdir(parents=True)
+    rate_name = 'jw01366003001_04101_00001-seg001_nrs1_rateints.fits'
+    wave_name = 'jw01366003001_04101_00001-seg001_nrs1_x1dints.fits'
+    (external / rate_name).write_bytes(b'rate')
+    (external / wave_name).write_bytes(b'wave')
+    fileobj = FileObject(source='mast', pid=1366, obsnumber=3,
+                         product='rateints', match=[])
+    params = _FileParams({'GLOBAL.DATA_PATH': str(tmp_path / 'pogos'),
+                          'SOSSISSE.GENERAL.FILES': fileobj})
+    monkeypatch.setattr(file_download, 'enabled_file_keys',
+                        lambda in_params: ['SOSSISSE.GENERAL.FILES'])
+    monkeypatch.setattr(file_download, 'chained_keys',
+                        lambda in_params: [])
+    monkeypatch.setattr(file_download.custom_const_classes, 'get_fileobj',
+                        lambda value: value)
+    monkeypatch.setattr(file_download, 'WLOG', lambda *args: None)
+
+    file_download.stage_messy_local(params, str(tmp_path / 'external'))
+
+    assert params['SOSSISSE.GENERAL.FILES'].files == [rate_name]
+    cache_dir = file_download.file_sources.cache_directory(
+        str(tmp_path / 'pogos' / 'downloads'), fileobj)
+    assert (Path(cache_dir) / rate_name).is_file()
+    missing = FileObject(filelist=['missing_rateints.fits'], source='mast',
+                         pid=1366, obsnumber=3, product='rateints', match=[])
+    params['SOSSISSE.GENERAL.FILES'] = missing
+    with pytest.raises(file_download.file_sources.FileSourceError,
+                       match='missing_rateints.fits'):
+        file_download.stage_messy_local(params, str(tmp_path / 'external'))
 
 
 def test_pogos_setup_main_orchestrates_setup_steps(monkeypatch):

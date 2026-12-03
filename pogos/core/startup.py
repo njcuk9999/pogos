@@ -1107,7 +1107,7 @@ def list_yamls():
 # =============================================================================
 # Copy functionality
 # =============================================================================
-def copy_ask_description(params: ParamDict):
+def copy_ask_description(params: ParamDict, description=None):
     # print process
     WLOG(params, 'info', '*'*50)
     WLOG(params, 'info',  'Setting up new description')
@@ -1174,8 +1174,12 @@ def copy_ask_description(params: ParamDict):
         if value is not None:
             question += '\n\nPrevious description:\n"""\n{0}\n"""'.format(value)
     # -------------------------------------------------------------------------
-    # get the new description
-    new_description = drs_text.user_input(question, dtype=str, required=True)
+    # A GUI-provided value is the answer to the same question.
+    new_description = description
+    if new_description is None:
+        new_description = drs_text.user_input(question, dtype=str, required=True)
+    if not isinstance(new_description, str) or not new_description.strip():
+        raise pogos_base.PogosException('Description is required.')
     # -------------------------------------------------------------------------
     # update all descriptions
     for submodule in descriptions:
@@ -1186,7 +1190,7 @@ def copy_ask_description(params: ParamDict):
     return params
 
 
-def copy_ask_project_name(params: ParamDict):
+def copy_ask_project_name(params: ParamDict, project_name=None):
     previous_name = _validate_project_name(
         params.rget('GLOBAL.PROJECT_NAME', required=True))
     data_path = params.rget('GLOBAL.DATA_PATH', required=True)
@@ -1194,7 +1198,9 @@ def copy_ask_project_name(params: ParamDict):
         os.path.join(data_path, 'projects', previous_name))
     question = ('Please enter a new GLOBAL.PROJECT_NAME'
                 f'\n\nPrevious value = {previous_name}')
-    value = drs_text.user_input(question, dtype=str, required=True)
+    value = project_name
+    if value is None:
+        value = drs_text.user_input(question, dtype=str, required=True)
     project_name = _validate_project_name(value)
     if project_name == previous_name:
         raise pogos_base.PogosException(
@@ -1258,7 +1264,7 @@ def copy_clear_files(params: ParamDict):
     return found_sets
 
 
-def copy_ask_req_module_params(params: ParamDict):
+def copy_ask_req_module_params(params: ParamDict, values=None):
 
     # set function name
     func_name = f'{__NAME__}.copy_ask_req_module_params()'
@@ -1287,6 +1293,15 @@ def copy_ask_req_module_params(params: ParamDict):
             time.sleep(0.1)
             # -----------------------------------------------------------------
             ikeys = [req_param]
+            if values is not None:
+                if req_param not in values:
+                    raise pogos_base.PogosException(
+                        'Missing required parameter {0}.'.format(req_param))
+                instance = params.instances[req_param]
+                value = instance.validate(values[req_param], source=func_name)
+                params.set(key=req_param, value=value, source=func_name,
+                           instance=instance)
+                continue
             # set value to None (so we ask for it)
             params.set(key=req_param, value=None, source=func_name,
                        instance=params.instances[req_param])

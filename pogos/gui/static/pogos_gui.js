@@ -204,6 +204,7 @@ P.loadParams = function () {
     return GUI.get('api/pogos/param_info').then(function (data) {
         P.params = data.params || {};
         P.docs.flavours = data.flavours || [];
+        P.copyRequirements = data.copy_requirements || [];
         if (P.edit.outline) { P.edit.renderForm(); }
         if (GUI.currentTab === 'docs') { P.docs.renderList(); }
     }).catch(function (err) { console.log('param info: ' + err.message); });
@@ -324,6 +325,10 @@ P.setup.init = function () {
         P.setup.changed();
     });
     P.$('setup-symlink').onchange = P.setup.changed;
+    P.$('setup-messy').onchange = function () {
+        P.$('setup-symlink').disabled = this.checked;
+        P.setup.changed();
+    };
     P.$('setup-project').addEventListener('input',
                                           P.debounce(P.setup.checkName, 400));
     P.$('setup-demo-filter').oninput = P.setup.renderDemos;
@@ -703,6 +708,7 @@ P.setup.form = function () {
             instmode: mode ? mode.name : '', steps: P.setup.steps(),
             demo: P.setup.demoKey, download: P.setup.download(),
             demolocal: P.$('setup-local').value.trim(),
+            messlocal: P.$('setup-messy').checked,
             demosymlink: P.$('setup-symlink').checked};
 };
 
@@ -814,7 +820,9 @@ P.setup.done = function (job) {
    Edit
    ========================================================================== */
 P.edit = {path: null, original: '', text: '', mtime: null, outline: null,
-          edits: {}, view: 'form', openSecs: {}, added: {}};
+          edits: {}, view: 'form', openSecs: {}, added: {}, mode: null,
+          target: null, guidedKeys: {}};
+P.copyRequirements = [];
 
 P.edit.init = function () {
     // opening the tab loads the remembered / selected yaml
@@ -914,7 +922,13 @@ P.edit.load = function (path) {
         P.$('edit-summary').innerHTML = P.pills(data.summary) +
             (data.truncated ? ' <span class="pill bad">file too large - ' +
              'truncated</span>' : '');
-        P.$('edit-card').style.display = '';
+        P.edit.mode = null;
+        P.edit.target = null;
+        P.edit.openSecs = {};
+        P.edit.guidedKeys = {};
+        P.$('edit-card').style.display = 'none';
+        P.$('edit-workflow').style.display = '';
+        P.edit.resetWorkflow();
         P.$('edit-raw').value = data.text;
         P.edit.updateGutter();
         GUI.post('api/pogos/preview', {action: 'edit',
@@ -923,6 +937,137 @@ P.edit.load = function (path) {
                                               res.error); });
         return P.edit.refreshOutline();
     }).catch(GUI.fail);
+};
+
+P.edit.valueFor = function (key) {
+    var nodes = ((P.edit.outline || {}).nodes || []);
+    for (var it = 0; it < nodes.length; it++) {
+        if (nodes[it].path.join('.') !== key) { continue; }
+        var value = P.edit.nodeValue(nodes[it]);
+        return String(value).replace(/^['"]|['"]$/g, '');
+    }
+    return '';
+};
+
+P.edit.resetWorkflow = function () {
+    document.querySelectorAll('input[name="edit-mode"]').forEach(function (box) {
+        box.checked = false;
+    });
+    P.$('edit-copy-options').style.display = 'none';
+    P.$('edit-new-options').style.display = 'none';
+    P.$('edit-mode-note').textContent = 'Choose one option to continue.';
+    P.$('edit-start').disabled = true;
+    P.$('edit-copy-name').value = P.edit.path ? P.edit.path.replace(
+        /(\.ya?ml)$/, '_copy$1') : '';
+};
+
+P.edit.activeRequirements = function () {
+    return P.copyRequirements.filter(function (entry) {
+        return String(P.edit.valueFor(entry.run_key)).toLowerCase() === 'true';
+    });
+};
+
+P.edit.renderNewFields = function () {
+    var project = P.edit.valueFor('GLOBAL.PROJECT_NAME');
+    P.$('edit-project-name').value = project ? project + '-new' : '';
+    var description = '';
+    ((P.edit.outline || {}).nodes || []).some(function (node) {
+        if (!/\.(GENERAL|INPUTS)\.DESCRIPTION$/.test(node.path.join('.'))) {
+            return false;
+        }
+        description = String(P.edit.nodeValue(node)).replace(/^['"]|['"]$/g, '');
+        return !!description;
+    });
+    P.$('edit-description').value = description;
+    var holder = P.$('edit-required-params');
+    holder.innerHTML = P.edit.activeRequirements().map(function (entry) {
+        var info = P.params[entry.key] || {};
+        var value = GUI.esc(P.edit.valueFor(entry.key));
+        return '<div class="edit-required-param"><label class="field-label" ' +
+            'for="edit-required-' + GUI.esc(entry.key.replace(/\W/g, '-')) +
+            '">' + GUI.esc(entry.key) + '<span class="muted small">' +
+            GUI.esc(entry.step + ' required parameter') + '</span></label>' +
+            '<input type="text" data-copy-required="' + GUI.esc(entry.key) +
+            '" id="edit-required-' + GUI.esc(entry.key.replace(/\W/g, '-')) +
+            '" value="' + value + '" placeholder="' + GUI.esc(
+                info.default === null ? 'required' : String(info.default || '')) +
+            '"></div>';
+    }).join('');
+};
+
+P.edit.selectMode = function (mode) {
+    P.$('edit-copy-options').style.display = mode === 'copy' ? '' : 'none';
+    P.$('edit-new-options').style.display = mode === 'new' ? '' : 'none';
+    P.$('edit-start').disabled = false;
+    var notes = {original: 'Changes will update the loaded yaml and keep a backup.',
+                 copy: 'Changes will be saved to the new yaml name below.',
+                 new: 'The source yaml stays untouched; pogos_edit creates the project.'};
+    P.$('edit-mode-note').textContent = notes[mode];
+    if (mode === 'new') { P.edit.renderNewFields(); }
+};
+
+P.edit.selectedMode = function () {
+    var selected = document.querySelector('input[name="edit-mode"]:checked');
+    return selected ? selected.value : null;
+};
+
+P.edit.copyTarget = function () {
+    var target = P.$('edit-copy-name').value.trim();
+    if (target && target[0] !== '/') {
+        var slash = P.edit.path.lastIndexOf('/');
+        target = P.edit.path.slice(0, slash + 1) + target;
+    }
+    return target;
+};
+
+P.edit.startWorkflow = function () {
+    var mode = P.edit.selectedMode();
+    if (!mode) { return; }
+    if (mode === 'copy' && !/\.ya?ml$/i.test(P.edit.copyTarget())) {
+        GUI.toast('The copy name must end in .yaml or .yml', 'bad');
+        return;
+    }
+    var summary = P.summaryOf(P.edit.path) || {};
+    var body = '<p><b>' + GUI.esc(GUI.basename(P.edit.path)) + '</b></p>' +
+        '<dl class="summary-list"><dt>Instrument</dt><dd>' +
+        GUI.esc(summary.instmode || P.edit.valueFor('GLOBAL.INSTRUMENTMODE')) +
+        '</dd><dt>Project</dt><dd>' + GUI.esc(
+            P.edit.valueFor('GLOBAL.PROJECT_NAME')) + '</dd><dt>Data path</dt>' +
+        '<dd>' + GUI.esc(P.edit.valueFor('GLOBAL.DATA_PATH')) + '</dd></dl>';
+    GUI.confirm('Verify source yaml', body + '<p>Continue with <b>' +
+                GUI.esc(mode === 'new' ? 'new observation' : mode === 'copy' ?
+                         'save a copy' : 'edit original') + '</b>?</p>',
+                'Continue').then(function (ok) {
+        if (!ok) { return; }
+        P.edit.activateWorkflow(mode);
+    });
+};
+
+P.edit.activateWorkflow = function (mode) {
+    P.edit.mode = mode;
+    P.edit.target = mode === 'copy' ? P.edit.copyTarget() : P.edit.path;
+    P.edit.openSecs = {};
+    P.edit.guidedKeys = {};
+    if (mode === 'new') {
+        P.edit.guidedKeys['GLOBAL.PROJECT_NAME'] = true;
+        P.edit.activeRequirements().forEach(function (entry) {
+            P.edit.guidedKeys[entry.key] = true;
+        });
+    }
+    P.$('edit-workflow').style.display = 'none';
+    P.$('edit-card').style.display = '';
+    P.$('edit-save-title').textContent = mode === 'new' ?
+        'Create the new observation' : (mode === 'copy' ? 'Save the copy' :
+                                         'Save the original');
+    P.$('edit-save-note').textContent = mode === 'new' ?
+        'Required values above are passed to pogos_edit without prompts.' :
+        'Review the diff, then save to ' + P.edit.target;
+    P.$('edit-save').style.display = mode === 'new' ? 'none' : '';
+    P.$('edit-create').classList.toggle('primary', mode === 'new');
+    P.$('edit-create').textContent = mode === 'new' ?
+        'Create new project' : 'Create new project from this yaml';
+    P.edit.renderForm();
+    P.$('edit-card').scrollIntoView({behavior: 'smooth', block: 'start'});
 };
 
 P.edit.refreshOutline = function () {
@@ -1068,6 +1213,7 @@ P.edit.rowHtml = function (node, label, choices, noHelp, helpText) {
                                            info.description) : node.comment));
     var changed = P.edit.isChanged(node);
     return '<div class="yf-row' + (changed ? ' changed' : '') +
+        (P.edit.guidedKeys[key] ? ' guided' : '') +
         '" data-row="' + node.line + '"><div class="yf-key" data-param="' +
         GUI.esc(key) + '" data-doc="' + GUI.esc(key) + '">' +
         GUI.esc(label || node.key) + (info && !info.file ?
@@ -1094,7 +1240,7 @@ P.FILE_KEY_HELP = {
         'matching MAST file (filled in after downloading).',
     always_download: 'True: download again on every run. False: only ' +
         'download when a listed file is missing.',
-    url: 'The POGOS data server directory holding the files.',
+    url: 'A POGOS data server directory or ordered list of mirror URLs.',
     pid: 'JWST program ID e.g. 1366.',
     obsnumber: 'Observation number within the program e.g. 1.',
     product: 'The kind of file e.g. uncal, rateints, x1dints (for source: ' +
@@ -1383,7 +1529,7 @@ P.edit.renderForm = function () {
                 if (flat) { continue; }
                 // a sub-section: a coloured box that can be closed
                 var gopen = P.edit.openSecs[key] !== undefined ?
-                    P.edit.openSecs[key] : true;
+                    P.edit.openSecs[key] : !!filter;
                 rows += '<details class="yf-group-box g' + (ngroups % 6) +
                     ' depth' + Math.min(groups.length, 3) + '" ' +
                     'data-sec="' + GUI.esc(key) + '" data-nav="' +
@@ -1408,8 +1554,7 @@ P.edit.renderForm = function () {
         if ((filter || changedOnly) && shown === 0) { return; }
         var name = sec.node.key;
         var saved = P.edit.openSecs[name];
-        var isOpen = saved !== undefined ? saved :
-            (name === 'GLOBAL' || name === 'RUN' || !!filter || changedOnly);
+        var isOpen = saved !== undefined ? saved : (!!filter || changedOnly);
         html += '<details class="yf-section" data-sec="' + GUI.esc(name) +
             '" data-nav="' + GUI.esc(name) + '"' + (isOpen ? ' open' : '') +
             '><summary data-param="' +
@@ -1677,10 +1822,15 @@ P.edit.review = function () {
     });
 };
 
-P.edit.save = function (saveAs) {
+P.edit.save = function () {
     if (!P.edit.path) { return; }
+    if (!P.edit.mode || P.edit.mode === 'new') {
+        GUI.toast('Choose Edit original or Save a copy before saving', 'bad');
+        return;
+    }
+    var target = P.edit.target;
     P.edit.currentText().then(function (text) {
-        var doSave = function (target, force) {
+        var doSave = function (force) {
             return GUI.post('api/pogos/yaml_save', {
                 path: target, text: text, force: force,
                 mtime: target === P.edit.path ? P.edit.mtime : null
@@ -1688,67 +1838,106 @@ P.edit.save = function (saveAs) {
                 if (res.conflict) {
                     return GUI.confirm('File changed on disk', GUI.esc(
                         res.message), 'Save anyway').then(function (ok) {
-                        if (ok) { return doSave(target, true); }
+                        if (ok) { return doSave(true); }
                     });
                 }
                 GUI.toast(res.message, res.success ? 'ok' : 'bad');
                 if (!res.success) { return; }
                 P.loadYamls();
                 P.selectYaml('edit-select', res.path);
-                return P.edit.load(res.path);
+                return P.edit.load(res.path).then(function () {
+                    P.edit.activateWorkflow('original');
+                });
             }).catch(GUI.fail);
         };
-        var showReview = function (target) {
-            if (text === P.edit.original && target === P.edit.path) {
-                GUI.toast('No changes to save');
-                return;
-            }
-            GUI.showDiff({left_text: P.edit.original, right_text: text,
-                          left_name: P.edit.path,
-                          right_name: target + ' (to be saved)',
-                          title: 'Save ' + GUI.basename(target) + '?',
-                          buttons: [{label: 'Cancel'},
-                                    {label: 'Save', cls: 'primary',
-                                     onclick: function (close) {
-                                         close();
-                                         doSave(target, false);
-                                     }}]});
-        };
-        if (!saveAs) { showReview(P.edit.path); return; }
-        var def = P.edit.path.replace(/(\.ya?ml)$/, '_copy$1');
-        GUI.dialog({id: 'save-as', title: 'Save as', narrow: true,
-                    body: '<label class="field-label">New yaml file</label>' +
-                          '<input type="text" id="save-as-path" ' +
-                          'style="width:100%" value="' + GUI.esc(def) + '">' +
-                          '<p class="muted small">Note: this only writes a ' +
-                          'copy of the file. To create a new project with ' +
-                          'its own directories use <b>New project from ' +
-                          'this yaml</b>.</p>',
-                    buttons: [{label: 'Cancel'},
-                              {label: 'Review and save', cls: 'primary',
-                               onclick: function (close) {
-                                   var target = P.$('save-as-path').value
-                                       .trim();
-                                   close();
-                                   if (target) { showReview(target); }
-                               }}]});
+        if (text === P.edit.original && target === P.edit.path) {
+            GUI.toast('No changes to save');
+            return;
+        }
+        GUI.showDiff({left_text: P.edit.original, right_text: text,
+                      left_name: P.edit.path,
+                      right_name: target + ' (to be saved)',
+                      title: 'Save ' + GUI.basename(target) + '?',
+                      buttons: [{label: 'Cancel'},
+                                {label: 'Save and continue', cls: 'primary',
+                                 onclick: function (close) {
+                                     close();
+                                     doSave(false);
+                                 }}]});
     });
+};
+
+P.edit.copyForm = function () {
+    var values = {};
+    P.$('edit-required-params').querySelectorAll('[data-copy-required]')
+        .forEach(function (input) {
+            values[input.getAttribute('data-copy-required')] = input.value.trim();
+        });
+    return {yaml: P.edit.path, interactive: false,
+            project_name: P.$('edit-project-name').value.trim(),
+            description: P.$('edit-description').value.trim(),
+            required_params: values};
 };
 
 P.edit.copyProject = function () {
     if (!P.edit.path) { GUI.toast('Load a yaml first', 'bad'); return; }
-    var start = function () {
-        GUI.startJob('api/pogos/edit', {yaml: P.edit.path},
-                     GUI.consoles.edit);
-    };
-    if (P.edit.dirty()) {
-        GUI.confirm('Unsaved changes', 'pogos_edit copies the yaml on ' +
-                    'disk - your unsaved changes are not included. ' +
-                    'Continue?', 'Continue').then(function (ok) {
-            if (ok) { start(); } });
+    if (P.edit.mode !== 'new') {
+        P.$('edit-card').style.display = 'none';
+        P.$('edit-workflow').style.display = '';
+        var radio = document.querySelector('input[name="edit-mode"][value="new"]');
+        radio.checked = true;
+        P.edit.selectMode('new');
+        P.$('edit-workflow').scrollIntoView({behavior: 'smooth', block: 'start'});
         return;
     }
-    start();
+    var form = P.edit.copyForm();
+    var previous = P.edit.valueFor('GLOBAL.PROJECT_NAME');
+    if (!form.project_name || !form.description || Object.keys(
+        form.required_params).some(function (key) {
+            return !form.required_params[key];
+        })) {
+        GUI.toast('Complete the project, description, and all required fields',
+                  'bad');
+        return;
+    }
+    if (form.project_name === previous) {
+        GUI.toast('The new project name must differ from the source project',
+                  'bad');
+        return;
+    }
+    GUI.post('api/pogos/project_name', {name: form.project_name})
+        .then(function (result) {
+            if (!result.valid) { GUI.toast(result.error, 'bad'); return; }
+            if (result.exists) {
+                GUI.toast('A project named ' + form.project_name +
+                          ' already exists', 'bad');
+                return;
+            }
+            return P.edit.currentText().then(function (text) {
+                return GUI.post('api/pogos/preview', {
+                    action: 'edit', form: form
+                }).then(function (preview) {
+                    if (preview.error) { GUI.toast(preview.error, 'bad'); return; }
+                    GUI.setCli('cli-edit', preview.display);
+                    var details = Object.keys(form.required_params).map(
+                        function (key) { return '<dt>' + GUI.esc(key) +
+                            '</dt><dd>' + GUI.esc(form.required_params[key]) +
+                            '</dd>'; }).join('');
+                    return GUI.confirm('Create new observation',
+                        '<dl class="summary-list"><dt>Project</dt><dd>' +
+                        GUI.esc(form.project_name) + '</dd><dt>Description' +
+                        '</dt><dd>' + GUI.esc(form.description) + '</dd>' +
+                        details + '</dl><p>Input file lists will be cleared by ' +
+                        '<code>pogos_edit</code>. The source yaml is not changed.' +
+                        '</p>', 'Create project').then(function (ok) {
+                            if (!ok) { return; }
+                            form.text = text;
+                            GUI.startJob('api/pogos/edit', form,
+                                         GUI.consoles.edit);
+                        });
+                });
+            });
+        }).catch(GUI.fail);
 };
 
 /* ==========================================================================
@@ -2532,7 +2721,25 @@ P.dev.form = function () {
             full_chains: P.$('dev-full').checked,
             setup_only: P.$('dev-setup-only').checked,
             reset: P.$('dev-reset').checked, all: P.$('dev-all').checked,
-            stream_plots: P.$('dev-stream').checked};
+            stream_plots: P.$('dev-stream').checked,
+            messlocal: P.$('dev-messlocal').checked,
+            external_data: P.$('dev-external-data').value.trim()};
+};
+
+P.dev.toggleMessy = function () {
+    P.$('dev-messlocal-row').style.display =
+        P.$('dev-messlocal').checked ? '' : 'none';
+    P.dev.changed();
+};
+
+P.dev.browseExternal = function () {
+    GUI.pickFile({title: 'External demo data directory', any: true,
+                  dirs: true}).then(function (path) {
+        if (path) {
+            P.$('dev-external-data').value = path;
+            P.dev.changed();
+        }
+    });
 };
 
 P.dev.cli = function () {
@@ -2555,6 +2762,9 @@ P.dev.cli = function () {
     if (form.setup_only) { args.push('--setup_only'); }
     if (form.reset) { args.push('--reset'); }
     if (form.all) { args.push('--all'); }
+    if (form.messlocal && form.external_data) {
+        args.push(quote('--messlocal=' + form.external_data));
+    }
     if (form.stream_plots) {
         args.push('--stream_dir=' + quote((P.path || '') +
                                           '/pogos_gui/plot_stream'));

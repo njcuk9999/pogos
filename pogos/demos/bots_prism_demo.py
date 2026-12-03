@@ -44,7 +44,7 @@ class BotsPrismDemo_WASP39b(demos.PogoDemo):
         #  title and id)
         self.tflavours = []
         # POGOS data server directory (for files with source: pogos)
-        self.url = 'http://206.12.93.77/ari/data/pogos/demos/nirspec/'
+        self.url = demos.pogos_data_urls('nirspec')
         self.download = dict()
         self.redsteps = dict()
 
@@ -242,7 +242,7 @@ class BotsPrismDemo_TOI2525c(demos.PogoDemo):
         #  title and id)
         self.tflavours = []
         # POGOS data server directory (for files with source: pogos)
-        self.url = 'http://206.12.93.77/ari/data/pogos/demos/nirspec/'
+        self.url = demos.pogos_data_urls('nirspec')
         self.download = dict()
         self.redsteps = dict()
 
@@ -478,7 +478,7 @@ class BotsPrismDemo_WASP52b(demos.PogoDemo):
         #  title and id)
         self.tflavours = []
         # POGOS data server directory (for files with source: pogos)
-        self.url = 'http://206.12.93.77/ari/data/pogos/demos/nirspec/'
+        self.url = demos.pogos_data_urls('nirspec')
         self.download = dict()
         self.redsteps = dict()
 
@@ -711,7 +711,7 @@ class BotsPrismDemo_WD1856b(demos.PogoDemo):
         #  title and id)
         self.tflavours = []
         # POGOS data server directory (for files with source: pogos)
-        self.url = 'http://206.12.93.77/ari/data/pogos/demos/nirspec/'
+        self.url = demos.pogos_data_urls('nirspec')
         self.download = dict()
         self.redsteps = dict()
 

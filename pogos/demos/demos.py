@@ -22,6 +22,20 @@ from pogos.core import file_download
 # Define variables
 # =============================================================================
 __NAME__ = 'demos.py'
+# Public POGOS data mirrors, in download priority order
+POGOS_DATA_MIRRORS = [
+    'http://206.12.93.77/ari/data/',
+    'https://nas9999.ddns.net/share/ari/data/',
+]
+
+
+# =============================================================================
+# Define functions
+# =============================================================================
+def pogos_data_urls(directory: str) -> List[str]:
+    """Build ordered POGOS demo URLs for a dataset directory."""
+    return [mirror.rstrip('/') + '/pogos/demos/' + directory.strip('/') + '/'
+            for mirror in POGOS_DATA_MIRRORS]
 
 
 # =============================================================================
@@ -54,9 +68,9 @@ class PogoDemo():
     author: str
     # id - identifies the demo and selected reduction stages
     id: str
-    # url - the POGOS data server directory for this demo
+    # urls - the ordered POGOS data-server directories for this demo
     #   (used by files with source: pogos, see pogos_files)
-    url: str
+    url: Union[str, List[str]]
     # legacy download dictionary (no longer used - file constants now carry
     #   their own source, see mast_files / pogos_files)
     download: Dict[str, str] = dict()
@@ -215,7 +229,8 @@ class PogoDemo():
                          f'obsnumber={fileobj.obsnumber})')
                 item = fileobj.product
             elif fileobj.source == 'pogos':
-                group = f'POGOS server ({fileobj.url})'
+                urls = ' -> '.join(fileobj.get_urls())
+                group = f'POGOS server ({urls})'
                 item = key.split('.')[-1]
             else:
                 group = 'local'

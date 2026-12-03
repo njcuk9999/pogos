@@ -45,7 +45,7 @@ class MiriImagingDemo_LHS1140(demos.PogoDemo):
         #  title and id)
         self.tflavours = []
         # POGOS data server directory (for files with source: pogos)
-        self.url = 'http://206.12.93.77/ari/data/pogos/demos/miri/'
+        self.url = demos.pogos_data_urls('miri')
         self.download = dict()
         self.redsteps = dict()
 

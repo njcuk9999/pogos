@@ -101,11 +101,19 @@ CDict.add('LIST_YAMLS', value=False, dtype=bool, source=__NAME__, user=False,
 # Only used for downloading data
 CDict.add('LOCAL_DOWNLOAD_DATA', value=None, dtype=str, source=__NAME__,
           user=False, active=False, cmd_arg='demolocal', group=cgroup,
-          description='the absolute path to where demo data is stored locally'
-                      ' this overrides any downloading of data from online. '
-                      'Files are copied into {DATA_PATH}/downloads and '
+          description='the absolute path to a structured local mirror of demo '
+                      'data. Files are copied into {DATA_PATH}/downloads and '
                       'symlinked into the projects (or symlinked straight '
                       'from here with --demosymlink).')
+
+CDict.add('MESSY_LOCAL_DATA', value=None, dtype=str, source=__NAME__,
+          user=False, active=False, cmd_arg='messlocal', group=cgroup,
+          description='the absolute path to an external demo-data directory. '
+                      'The directory is searched recursively for required '
+                      'files by filename or MAST program, observation and '
+                      'product. Found files are linked into '
+                      '{DATA_PATH}/downloads; missing or ambiguous files '
+                      'are reported as errors.')
 
 # only used for donwloading data
 CDict.add('DEMO_SYMLINK_DATA', value=False, dtype=bool, source=__NAME__,

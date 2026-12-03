@@ -120,6 +120,12 @@ def test_setup_command(tmp_path: Path, monkeypatch) -> None:
     assert '--demo_select=t1b.sossisse' in args
     assert '--download=now' in args
     assert built['cmd'][1:3] == ['-m', 'pogos.recipes.pogos_setup']
+    external = tmp_path / 'external'
+    external.mkdir()
+    messy = commands.setup_command(str(tmp_path), dict(
+        form, download='local', demolocal=str(external), messlocal=True))
+    assert '--messlocal={0}'.format(external) in messy['cmd']
+    assert not any(arg.startswith('--demolocal=') for arg in messy['cmd'])
     # no yaml name and no demo is refused
     with pytest.raises(commands.CommandError):
         commands.setup_command(str(tmp_path), dict(form, yaml_name='',
@@ -151,6 +157,23 @@ def test_setup_errors_lists_every_problem(tmp_path: Path,
     # no instrument chosen yet
     assert any('instrument' in err for err in commands.setup_errors(
         str(tmp_path), dict(project_name='ok', demo='d1')))
+
+
+def test_edit_command_gui_answers(pogos_path: Path, monkeypatch) -> None:
+    """The Edit tab supplies pogos_edit with all interactive answers."""
+    monkeypatch.setattr(commands, 'validate_project_name',
+                        lambda name: 'invalid' if ' ' in name else None)
+    yaml_path = str(pogos_path / 'yamls' / 'a.yaml')
+    form = dict(project_name='proj2', description='WASP-39b visit 2',
+                required_params={'SOSSISSE.INPUTS.OBJECTNAME': 'WASP-39b'})
+    built = commands.edit_command(yaml_path, form)
+    assert built['cmd'][0].endswith('python')
+    assert built['cmd'][1:3] == ['-m', 'pogos.recipes.pogos_edit']
+    assert any(arg.startswith('--gui_edit=') for arg in built['cmd'])
+    with pytest.raises(commands.CommandError):
+        commands.edit_command(yaml_path, dict(form, project_name='bad name'))
+    with pytest.raises(commands.CommandError):
+        commands.edit_command(yaml_path, dict(form, description=''))
 
 
 def test_run_reset_config_commands(pogos_path: Path) -> None:

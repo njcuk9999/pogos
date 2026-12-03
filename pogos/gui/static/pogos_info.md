@@ -2,10 +2,11 @@
 
 The POGOS gui (`pogos_gui`) runs the normal POGOS recipes for you
 (`pogos_setup`, `pogos_edit`, `pogos_run`, `pogos_config` and
-`pogos_reset`) and shows their output in a console on each page. Questions a recipe
-still asks (e.g. an object name) are answered in that console. Every page
-shows the **CLI equivalent** of what it runs, so anything done here can be
-repeated from a terminal.
+`pogos_reset`) and shows their output in a console on each page. Setup and
+Edit collect their workflow decisions in the browser; any prompts that remain
+for other tools are answered in the console. Every page shows the **CLI
+equivalent** of what it runs, so anything done here can be repeated from a
+terminal.
 
 Start by entering the **POGOS path** at the top (or start the gui with
 `pogos_gui --path=/path/to/pogos-data`). It is the `GLOBAL.DATA_PATH` of
@@ -21,15 +22,15 @@ edit rows) to see its full description, type, default and options.
   the reduction steps, a demo to start from and how the input data are
   downloaded.
 - **Edit**: load any yaml (from `yamls/` or anywhere on disk with
-  **Browse disk**). Edit it as a form (**Parameters**, grouped by module
-  with each parameter's description) or as **Raw YAML**, then **Review
-  changes** side by side and **Save** (a backup is kept). **+ Add
-  parameters** lists every POGOS constant that is not in the yaml yet
-  (with its default and description); click **+** to add one, then set
-  its value in the form. The **✕** next to a constant removes it from
-  the yaml (after a confirmation showing the default it falls back to).
-  **New project from this yaml** runs `pogos_edit`
-  to copy it into a new project.
+  **Browse disk**), then choose to edit the original, save a named copy, or
+  base a new observation on it. The parameter sections start collapsed. For
+  a new observation, the browser collects the project, description and all
+  module-required values, verifies them, and passes them to `pogos_edit` with
+  the current editor text so the source yaml stays untouched and no console
+  prompts are needed. Edit as a form (**Parameters**) or **Raw YAML**, review
+  the diff and use **Save and continue** for original/copy mode. **+ Add
+  parameters** adds missing constants, and **✕** restores a constant to its
+  default.
 - **Run**: run a yaml with `pogos_run` on this machine (**Single
   Process**) or write / submit a Slurm script (**Batch Script**) using a
   template made in **Create Batch Template** (resources and activation

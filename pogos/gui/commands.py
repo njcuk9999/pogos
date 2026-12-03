@@ -16,6 +16,8 @@ Created on 2026-11-26
 
 @author: cook
 """
+import base64
+import json
 import os
 import re
 import shlex
@@ -274,11 +276,11 @@ def setup_errors(pogos_path: str, form: Dict[str, Any]) -> List[str]:
         errors.append('Invalid download choice: {0}'.format(download))
     elif download == 'local':
         local = str(form.get('demolocal') or '').strip()
+        label = 'external data' if form.get('messlocal') else 'local mirror'
         if local == '':
-            errors.append('Enter the local mirror directory.')
+            errors.append('Enter the {0} directory.'.format(label))
         elif not os.path.isdir(os.path.expanduser(local)):
-            errors.append('The local mirror does not exist: {0}'.format(
-                local))
+            errors.append('The {0} does not exist: {1}'.format(label, local))
     return errors
 
 
@@ -333,10 +335,11 @@ def setup_command(pogos_path: str, form: Dict[str, Any]
     download = str(form.get('download') or 'run')
     if download == 'local':
         local = str(form.get('demolocal')).strip()
-        args.append('--demolocal={0}'.format(
-            os.path.realpath(os.path.expanduser(local))))
+        arg = '--messlocal' if form.get('messlocal') else '--demolocal'
+        args.append('{0}={1}'.format(
+            arg, os.path.realpath(os.path.expanduser(local))))
         # bools are parsed with bool() - only ever pass True
-        if form.get('demosymlink'):
+        if form.get('demosymlink') and not form.get('messlocal'):
             args.append('--demosymlink=True')
     else:
         args.append('--download={0}'.format(download))
@@ -345,19 +348,37 @@ def setup_command(pogos_path: str, form: Dict[str, Any]
                 cwd=data_path)
 
 
-def edit_command(yaml_path: Any) -> Dict[str, Any]:
+def edit_command(yaml_path: Any, form: Optional[Dict[str, Any]] = None
+                 ) -> Dict[str, Any]:
     """
     Build the pogos_edit command (new project from an existing yaml)
 
     :param yaml_path: Any, the yaml used as a template
+    :param form: optional fully validated answers supplied by the gui
 
-    :raises CommandError: if the yaml does not exist
+    :raises CommandError: if the yaml does not exist or gui fields are invalid
 
     :return: dict(cmd, display, env)
     """
     real = _check_yaml(yaml_path)
-    cmd, display = _recipe_cmd('pogos_edit',
-                               ['--demo_file={0}'.format(real)])
+    args = ['--demo_file={0}'.format(real)]
+    if form is not None:
+        project = str(form.get('project_name') or '').strip()
+        description = str(form.get('description') or '').strip()
+        values = form.get('required_params') or dict()
+        error = validate_project_name(project)
+        if error:
+            raise CommandError('Project name: ' + error)
+        if not description:
+            raise CommandError('Description is required')
+        if not isinstance(values, dict):
+            raise CommandError('Required parameters must be a mapping')
+        payload = dict(project_name=project, description=description,
+                       required_params=values)
+        encoded = base64.urlsafe_b64encode(json.dumps(payload).encode(
+            'utf-8')).decode('ascii')
+        args.append('--gui_edit={0}'.format(encoded))
+    cmd, display = _recipe_cmd('pogos_edit', args)
     return dict(cmd=cmd, display=display, env=dict())
 
 

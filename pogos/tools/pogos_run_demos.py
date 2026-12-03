@@ -564,7 +564,10 @@ class DemoRunner:
         form = dict(data_path=self.path, project_name=task['name'],
                     yaml_name=task['name'], instmode=task['instmode'],
                     steps=task['selection'], demo=task['demo'])
-        if self.args.demolocal:
+        if self.args.messlocal:
+            form.update(download='local', demolocal=self.args.messlocal,
+                        messlocal=True)
+        elif self.args.demolocal:
             form.update(download='local', demolocal=self.args.demolocal,
                         demosymlink=self.args.demosymlink)
         else:
@@ -1185,8 +1188,12 @@ def get_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
                         help='Download the online inputs during setup '
                              '(now, default) or at the start of each run')
     parser.add_argument('--demolocal', default=None,
-                        help='Use this local mirror of the demo data '
-                             'instead of downloading')
+                        help='Use this structured local mirror of the demo '
+                             'data instead of downloading')
+    parser.add_argument('--messlocal', default=None,
+                        help='Recursively find required demo files anywhere '
+                             'below this external directory and link them '
+                             'into the shared downloads directory')
     parser.add_argument('--demosymlink', action='store_true',
                         help='With --demolocal: symlink instead of copying')
     parser.add_argument('--reset', action='store_true',
@@ -1218,6 +1225,8 @@ def get_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     args.path = os.path.realpath(os.path.expanduser(args.path))
     if args.demolocal:
         args.demolocal = os.path.realpath(os.path.expanduser(args.demolocal))
+    if args.messlocal:
+        args.messlocal = os.path.realpath(os.path.expanduser(args.messlocal))
     if args.no_registry:
         args.registry = None
     elif args.registry is None:
@@ -1245,8 +1254,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         print('The POGOS path contains {0} (would shadow the installed '
               'packages) - choose another path'.format('/'.join(shadow)))
         return 2
+    if args.demolocal and args.messlocal:
+        print('Use only one of --demolocal and --messlocal')
+        return 2
     if args.demolocal and not os.path.isdir(args.demolocal):
         print('--demolocal does not exist: {0}'.format(args.demolocal))
+        return 2
+    if args.messlocal and not os.path.isdir(args.messlocal):
+        print('--messlocal does not exist: {0}'.format(args.messlocal))
         return 2
     print('Finding the demos ...', flush=True)
     tasks, to_run, not_run = select_tasks(
@@ -1281,6 +1296,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     if len(tasks) == 0:
         print('No runnable demos match the selection')
         return 2
+    if args.messlocal:
+        from pogos.core import file_download
+        try:
+            choices = file_download.resolve_messlocal_duplicates(
+                args.messlocal)
+        except file_download.file_sources.FileSourceError as error:
+            print(str(error), flush=True)
+            return 2
+        os.environ[file_download.MESSLOCAL_CHOICES_ENV] = json.dumps(choices)
     # the output directory of this run
     os.makedirs(args.path, exist_ok=True)
     stamp = time.strftime('%Y%m%d-%H%M%S')

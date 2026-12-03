@@ -19,8 +19,12 @@ Created on 2026-11-25
 
 @author: cook
 """
+import json
 import os
-from typing import Any, Dict, List, Optional
+import shutil
+import sys
+import time
+from typing import Any, Dict, List, Optional, Tuple
 
 from aperocore.constants import custom_const_classes
 from aperocore.constants import file_sources
@@ -47,6 +51,8 @@ MAIN_INPUTS = {'TSOVORE.INPUTS.FILES': 'TSOVORE',
 SOSSISSE_DIRS = {'RAWPATH': 'inputs', 'CALIBPATH': 'calibration'}
 # The download cache directory (relative to GLOBAL.DATA_PATH)
 DOWNLOAD_DIR = 'downloads'
+# Duplicate external-file choices passed from pogos_run_demos to its tasks
+MESSLOCAL_CHOICES_ENV = 'POGOS_MESSLOCAL_CHOICES'
 # Ordered reduction levels
 LEVELS = [level.name for level in definitions.REDUCTION_LEVELS]
 
@@ -122,6 +128,195 @@ def download_directory(params: ParamDict) -> str:
     """
     data_path = params.rget('GLOBAL.DATA_PATH', required=True)
     return os.path.join(os.path.abspath(str(data_path)), DOWNLOAD_DIR)
+
+
+def _external_index(root: str) -> Dict[str, List[str]]:
+    """Index every regular file below root by basename."""
+    index: Dict[str, List[str]] = dict()
+    for directory, _, filenames in os.walk(os.path.abspath(root)):
+        for filename in filenames:
+            path = os.path.join(directory, filename)
+            if os.path.isfile(path):
+                index.setdefault(filename, []).append(path)
+    return index
+
+
+def _file_details(path: str) -> str:
+    """Describe an external candidate's size and modification time."""
+    stat = os.stat(path)
+    size = float(stat.st_size)
+    units = ['B', 'KB', 'MB', 'GB', 'TB']
+    unit = 0
+    while size >= 1024 and unit < len(units) - 1:
+        size /= 1024.0
+        unit += 1
+    stamp = time.strftime('%Y-%m-%d %H:%M:%S',
+                          time.localtime(stat.st_mtime))
+    if unit == 0:
+        amount = '{0:.0f} {1}'.format(size, units[unit])
+    else:
+        amount = '{0:.1f} {1}'.format(size, units[unit])
+    return '{0} | {1} | modified {2}'.format(path, amount, stamp)
+
+
+def _messlocal_choices() -> Dict[str, str]:
+    """Read duplicate choices supplied by the all-demos controller."""
+    try:
+        choices = json.loads(os.environ.get(MESSLOCAL_CHOICES_ENV, '{}'))
+    except (TypeError, ValueError):
+        return dict()
+    return choices if isinstance(choices, dict) else dict()
+
+
+def _choose_external(name: str, candidates: List[str]) -> Optional[str]:
+    """Choose one duplicate external file, or return None if unanswered."""
+    candidates = sorted(os.path.abspath(path) for path in candidates)
+    selected = str(_messlocal_choices().get(name, ''))
+    if selected in candidates:
+        return selected
+    lines = ['Multiple external files are named {0}:'.format(name)]
+    for index, path in enumerate(candidates, 1):
+        lines.append('  [{0}] {1}'.format(index, _file_details(path)))
+    prompt = '\n'.join(lines) + '\nSelect one [1-{0}], or 0 to cancel: '.format(
+        len(candidates))
+    while True:
+        try:
+            answer = input(prompt).strip()
+        except (EOFError, OSError):
+            return None
+        if answer == '0':
+            return None
+        try:
+            selected_index = int(answer)
+        except ValueError:
+            selected_index = 0
+        if 1 <= selected_index <= len(candidates):
+            return candidates[selected_index - 1]
+        print('Please enter a number from 0 to {0}.'.format(len(candidates)),
+              file=sys.stderr)
+
+
+def resolve_messlocal_duplicates(root: str) -> Dict[str, str]:
+    """Prompt once for duplicate FITS basenames in an external tree."""
+    choices: Dict[str, str] = dict()
+    index = _external_index(root)
+    for name in sorted(index):
+        if not name.lower().endswith('.fits') or len(index[name]) < 2:
+            continue
+        selected = _choose_external(name, index[name])
+        if selected is None:
+            paths = '\n    '.join(_file_details(path)
+                                  for path in sorted(index[name]))
+            raise file_sources.FileSourceError(
+                'No file selected for {0}:\n    {1}'.format(name, paths))
+        choices[name] = selected
+    return choices
+
+
+def _link_external(params: ParamDict, source: str, target: str) -> None:
+    """Link an external file into the cache, falling back to a copy."""
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    if os.path.lexists(target):
+        os.remove(target)
+    try:
+        os.symlink(os.path.abspath(source), target)
+        action = 'Linking'
+    except OSError:
+        try:
+            os.link(source, target)
+            action = 'Hardlinking'
+        except OSError:
+            shutil.copy2(source, target)
+            action = 'Copying'
+    WLOG(params, '', '\t\t{0}: {1}'.format(action, target))
+
+
+def _external_names(fileobj: Any, index: Dict[str, List[str]]) -> List[str]:
+    """Return exact or inferred external names for one file object."""
+    names = [os.path.basename(str(name)) for name in fileobj.files]
+    if names or fileobj.source != 'mast':
+        return names
+    prefix = 'jw{0}{1}'.format(str(fileobj.pid).zfill(5),
+                               str(fileobj.obsnumber).zfill(3))
+    suffix = '_{0}.fits'.format(fileobj.product).lower()
+    matches = fileobj.get_match()
+    return sorted(filename for filename in index
+                  if filename.startswith(prefix)
+                  and filename.lower().endswith(suffix)
+                  and all(match in filename for match in matches))
+
+
+def stage_messy_local(params: ParamDict, root: str,
+                      yaml_file: Optional[str] = None) -> Dict[str, Any]:
+    """Find required inputs anywhere below root and stage them in cache."""
+    root = os.path.abspath(os.path.expanduser(root))
+    if not os.path.isdir(root):
+        raise file_sources.FileSourceError(
+            'External data directory does not exist: {0}'.format(root))
+    index = _external_index(root)
+    download_dir = download_directory(params)
+    skip = set(key.upper() for key in chained_keys(params))
+    operations: List[Tuple[str, str, Any, str]] = []
+    inferred: Dict[str, Tuple[Any, List[str]]] = dict()
+    missing = []
+    for key in enabled_file_keys(params):
+        if key.upper() in skip:
+            continue
+        fileobj = custom_const_classes.get_fileobj(params[key])
+        if fileobj is None or not fileobj.online:
+            continue
+        names = _external_names(fileobj, index)
+        cache_dir = file_sources.cache_directory(download_dir, fileobj)
+        if cache_dir is None:
+            missing.append('{0}: cannot determine its download cache'.format(
+                key))
+            continue
+        if len(fileobj.files) == 0 and fileobj.source == 'mast':
+            if not names:
+                label = 'jw{0}{1}, product {2}'.format(
+                    str(fileobj.pid).zfill(5),
+                    str(fileobj.obsnumber).zfill(3), fileobj.product)
+                missing.append('{0}: no external files match {1}'.format(
+                    key, label))
+                continue
+            inferred[key] = (fileobj, names)
+        for name in names:
+            target = os.path.join(cache_dir, name)
+            if os.path.isfile(target):
+                continue
+            candidates = index.get(name, [])
+            if len(candidates) == 0:
+                missing.append('{0}: {1} was not found below {2}'.format(
+                    key, name, root))
+            elif len(candidates) > 1:
+                selected = _choose_external(name, candidates)
+                if selected is None:
+                    details = '; '.join(_file_details(path)
+                                        for path in sorted(candidates))
+                    missing.append('{0}: no selection made for {1}: {2}'.format(
+                        key, name, details))
+                else:
+                    operations.append((key, selected, fileobj, target))
+            else:
+                operations.append((key, candidates[0], fileobj, target))
+    if missing:
+        raise file_sources.FileSourceError(
+            'External data is incomplete:\n  ' + '\n  '.join(missing))
+    for _, source, fileobj, target in operations:
+        _link_external(params, source, target)
+        file_sources.record_download(download_dir, target, fileobj, 'local',
+                                     source)
+    updates: Dict[str, Any] = dict()
+    for key, (fileobj, names) in inferred.items():
+        instance = params.instances[key]
+        new_fileobj = fileobj.copy()
+        new_fileobj.filelist = names
+        new_value = instance.wrap(new_fileobj)
+        params.set(key, new_value, source=__NAME__, instance=instance)
+        updates[key] = instance.yaml_value(new_value)
+    if yaml_file is not None and updates:
+        file_sources.update_yaml_file(yaml_file, updates)
+    return updates
 
 
 def module_directory(params: ParamDict, key: str, path_key: str) -> str:
@@ -226,23 +421,39 @@ def setup_downloads(params: ParamDict, ask: bool = True) -> Dict[str, Any]:
     """
     Setup-time handling of online input files
 
-    Uses GLOBAL.LOCAL_DOWNLOAD_DATA / GLOBAL.DEMO_SYMLINK_DATA if set,
-    otherwise asks the user whether to download now or at the first run.
+    Uses GLOBAL.LOCAL_DOWNLOAD_DATA, GLOBAL.MESSY_LOCAL_DATA and
+    GLOBAL.DEMO_SYMLINK_DATA if set, otherwise asks the user whether to
+    download now or at the first run.
 
     :param params: ParamDict, the parameter dictionary of constants
     :param ask: bool, if False download now without asking
 
     :return: dict, key -> new yaml value for updated keys
     """
-    # files downloaded before (e.g. by another project) are linked first
+    demolocal_value = params.get('GLOBAL.LOCAL_DOWNLOAD_DATA', None)
+    messlocal_value = params.get('GLOBAL.MESSY_LOCAL_DATA', None)
+    yaml_value = params.get('GLOBAL.YAML_FILE', None)
+    demolocal = None if demolocal_value is None else str(demolocal_value)
+    messlocal = None if messlocal_value is None else str(messlocal_value)
+    yaml_file = None if yaml_value is None else str(yaml_value)
+    demosymlink = bool(params.get('GLOBAL.DEMO_SYMLINK_DATA', False))
+    if demolocal is not None and messlocal is not None:
+        WLOG(params, 'error', 'Use only one of --demolocal and --messlocal')
+    if messlocal is not None:
+        try:
+            stage_messy_local(params, messlocal, yaml_file=yaml_file)
+        except file_sources.FileSourceError as error:
+            emsg = str(error)
+        else:
+            emsg = ''
+        if emsg:
+            WLOG(params, 'error', emsg)
+    # files staged or downloaded before (e.g. by another project) are linked
     link_downloaded(params)
     summary = online_summary(params)
     # nothing to download
     if len(summary) == 0:
         return dict()
-    # command line / yaml choice of a local mirror
-    demolocal = params.get('GLOBAL.LOCAL_DOWNLOAD_DATA', None)
-    demosymlink = bool(params.get('GLOBAL.DEMO_SYMLINK_DATA', False))
     # command line pre-answer of the download prompt (--download=now/run)
     download_mode = params.get('GLOBAL.DOWNLOAD_MODE', None)
     if demolocal is None and download_mode is not None:
@@ -264,7 +475,6 @@ def setup_downloads(params: ParamDict, ask: bool = True) -> Dict[str, Any]:
             WLOG(params, 'info', msg)
             return dict()
     # download (yaml updated in place)
-    yaml_file = params.get('GLOBAL.YAML_FILE', None)
     dkwargs = dict(yaml_file=yaml_file, demolocal=demolocal,
                    demosymlink=demosymlink)
     return download_files(params, **dkwargs)

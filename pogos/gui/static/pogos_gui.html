@@ -195,9 +195,13 @@ downloaded.</span></span></label>
 <button onclick="P.setup.browseLocal()">Browse...</button>
 </div>
 </div>
+<label class="inline"><input id="setup-messy" type="checkbox"
+    data-param="GLOBAL.MESSY_LOCAL_DATA"> Search this directory
+    recursively (match filenames or JWST program, observation and
+    product)</label>
 <label class="inline" data-param="GLOBAL.DEMO_SYMLINK_DATA"><input
     id="setup-symlink" type="checkbox"> Symlink
-    instead of copy</label>
+    instead of copy (structured mirror only)</label>
 </div>
 </div>
 
@@ -231,13 +235,10 @@ the console below.</div>
      Edit (yaml editor + pogos_edit)
      =================================================================== -->
 <div id="tab-edit" class="tabpage">
-<div class="tabdesc">Load a yaml file (from <code>{path}/yamls</code> or
-anywhere on disk), edit it as a form or as raw text, review the changes
-side by side and save (a backup is kept). <b>+ Add parameters</b> adds
-any POGOS constant that is not in the yaml yet; the <b>&#10005;</b> next
-to a constant removes it again (so its default is used). Use <b>New project from
-this yaml</b> to copy it into a new project with
-<code>pogos_edit</code>.</div>
+<div class="tabdesc">Choose a yaml, decide how it should be changed, then
+work through its parameters. The editor keeps the mode clear: edit the
+original, save a separately named copy, or create a new observation with its
+own project and required values.</div>
 
 <div class="section-card">
 <div class="field-row">
@@ -251,6 +252,49 @@ this yaml</b> to copy it into a new project with
 </div>
 </div>
 <div id="edit-summary" class="yaml-summary"></div>
+</div>
+
+<div class="section-card edit-workflow" id="edit-workflow"
+     style="display:none">
+<h3>How should this yaml be used?</h3>
+<div class="edit-mode-grid">
+<label class="edit-mode"><input type="radio" name="edit-mode"
+       value="original" onchange="P.edit.selectMode('original')">
+<span><b>Edit the original</b><small>Keep the same file. A backup is
+created when you save.</small></span></label>
+<label class="edit-mode"><input type="radio" name="edit-mode"
+       value="copy" onchange="P.edit.selectMode('copy')">
+<span><b>Save a copy</b><small>Make a separate yaml without changing this
+file.</small></span></label>
+<label class="edit-mode"><input type="radio" name="edit-mode"
+       value="new" onchange="P.edit.selectMode('new')">
+<span><b>Base a new observation on it</b><small>Create a new project,
+directory structure, and yaml with the file lists cleared.</small></span>
+</label>
+</div>
+<div id="edit-copy-options" class="edit-mode-options" style="display:none">
+<label class="field-label" for="edit-copy-name">New yaml file</label>
+<input id="edit-copy-name" type="text" style="width:100%">
+<div class="muted small">A full path is accepted; otherwise the copy is
+created beside the original yaml.</div>
+</div>
+<div id="edit-new-options" class="edit-mode-options" style="display:none">
+<div class="notice"><b>New observation</b><span class="muted"> Confirm the
+project identity here. Other parameters remain available in the editor.</span></div>
+<div class="edit-required-grid">
+<div class="field"><label class="field-label" for="edit-project-name">New
+project name</label><input id="edit-project-name" type="text"></div>
+<div class="field grow"><label class="field-label"
+for="edit-description">Observation description</label><textarea
+id="edit-description" rows="2"></textarea></div>
+</div>
+<div id="edit-required-params"></div>
+</div>
+<div class="field-actions edit-workflow-actions">
+<span id="edit-mode-note" class="muted small">Choose one option to
+continue.</span><button id="edit-start" class="primary"
+ onclick="P.edit.startWorkflow()" disabled>Review and continue</button>
+</div>
 </div>
 
 <div class="section-card" id="edit-card" style="display:none">
@@ -271,8 +315,6 @@ this yaml</b> to copy it into a new project with
     parameters</button>
 <button onclick="P.edit.revert()">Revert</button>
 <button onclick="P.edit.review()">Review changes</button>
-<button class="primary" onclick="P.edit.save(false)">&#128190; Save</button>
-<button onclick="P.edit.save(true)">Save as...</button>
 </div>
 <div id="edit-error" class="notice bad" style="display:none"></div>
 <div id="edit-nav" class="edit-nav" title="Where you are - click a part to
@@ -282,22 +324,21 @@ this yaml</b> to copy it into a new project with
 <pre id="edit-gutter" class="raw-gutter"></pre>
 <textarea id="edit-raw" spellcheck="false" wrap="off"></textarea>
 </div>
+<div class="edit-save-bar">
+<div><b id="edit-save-title">Save this yaml</b><div id="edit-save-note"
+ class="muted small"></div></div>
+<div class="field-actions">
+<button id="edit-save" class="primary" onclick="P.edit.save()">Save and
+continue</button>
+<button id="edit-create" onclick="P.edit.copyProject()">Create new project
+from this yaml</button>
 </div>
-
-<div class="section-card">
-<h3>New project from this yaml (pogos_edit)</h3>
-<div class="muted small">Copies the loaded yaml into a new project: asks for
-a new description and project name, clears the input file lists and asks
-for the module specific required parameters (answer in the console).</div>
+</div>
 <div class="cli-title">CLI equivalent</div>
 <div class="cli-wrap">
 <textarea id="cli-edit" class="cli-box" readonly></textarea>
 <button class="copy-btn" onclick="GUI.copyCli('cli-edit', this)">Copy
 </button>
-</div>
-<div class="field-actions" style="margin-top:10px">
-<button class="primary" onclick="P.edit.copyProject()">&#9654; New project
-    from this yaml</button>
 </div>
 </div>
 
@@ -725,6 +766,23 @@ separated, optional)</label>
 <label class="inline"><input id="dev-stream" type="checkbox" checked
     onchange="P.dev.changed()"> stream plots (Plots / Status
     tabs)</label>
+<label class="inline"><input id="dev-messlocal" type="checkbox"
+    onchange="P.dev.toggleMessy()"> provide external data directory</label>
+</div>
+<div class="field-row" id="dev-messlocal-row" style="display:none;
+    margin-top:8px">
+<div class="field grow">
+<label class="field-label" for="dev-external-data">External data directory
+</label>
+<div class="input-group">
+<input id="dev-external-data" type="text" spellcheck="false"
+    placeholder="Any local directory; subdirectories are searched"
+    oninput="P.dev.changed(true)">
+<button onclick="P.dev.browseExternal()">Browse...</button>
+</div>
+<div class="muted small">Files are selected by their demo file list, or
+by JWST program, observation and product when a file list is not set.</div>
+</div>
 </div>
 <div class="muted small" style="margin-top:6px">Demos where a step has
 no input files (e.g. SORBET on its own when the demo gives no light curve

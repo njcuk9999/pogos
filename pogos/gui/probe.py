@@ -448,7 +448,12 @@ def probe_params() -> Dict[str, Any]:
     for namespace, cdict in startup.initial_setup().items():
         for key, const in cdict.storage.items():
             out['{0}.{1}'.format(namespace, key)] = _const_info(const)
-    return dict(params=out, flavours=probe_flavours())
+    from pogos.core import definitions
+    requirements = [dict(step=step.name, run_key=step.run_key, key=key)
+                    for step in definitions.RED_STEPS
+                    for key in step.required_params]
+    return dict(params=out, flavours=probe_flavours(),
+                copy_requirements=requirements)
 
 
 def probe_flavours() -> List[Dict[str, Any]]:
