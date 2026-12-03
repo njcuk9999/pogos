@@ -131,11 +131,29 @@ def download_directory(params: ParamDict) -> str:
     return os.path.join(os.path.abspath(str(data_path)), DOWNLOAD_DIR)
 
 
-def _external_index(root: str) -> Dict[str, List[str]]:
-    """Index every regular file below root by basename."""
+def _external_matches(filename: str, fileobj: Any) -> bool:
+    """Whether a basename is required by one external file object."""
+    exact = [os.path.basename(str(name)) for name in fileobj.files]
+    if exact:
+        return filename in exact
+    if fileobj.source != 'mast':
+        return False
+    prefix = 'jw{0}{1}'.format(str(fileobj.pid).zfill(5),
+                               str(fileobj.obsnumber).zfill(3))
+    suffix = '_{0}.fits'.format(fileobj.product).lower()
+    return (filename.startswith(prefix)
+            and filename.lower().endswith(suffix)
+            and all(match in filename for match in fileobj.get_match()))
+
+
+def _external_index(root: str, fileobjs: List[Any]) -> Dict[str, List[str]]:
+    """Index only basenames required by the supplied file objects."""
     index: Dict[str, List[str]] = dict()
     for directory, _, filenames in os.walk(os.path.abspath(root)):
         for filename in filenames:
+            if not any(_external_matches(filename, fileobj)
+                       for fileobj in fileobjs):
+                continue
             path = os.path.join(directory, filename)
             if os.path.isfile(path):
                 index.setdefault(filename, []).append(path)
@@ -197,10 +215,11 @@ def _choose_external(name: str, candidates: List[str]) -> Optional[str]:
               file=sys.stderr)
 
 
-def resolve_messlocal_duplicates(root: str) -> Dict[str, str]:
-    """Prompt once for duplicate FITS basenames in an external tree."""
+def resolve_messlocal_duplicates(root: str,
+                                  fileobjs: List[Any]) -> Dict[str, str]:
+    """Prompt once for duplicate basenames required by selected demos."""
     choices: Dict[str, str] = dict()
-    index = _external_index(root)
+    index = _external_index(root, fileobjs)
     for name in sorted(index):
         if not name.lower().endswith('.fits') or len(index[name]) < 2:
             continue
@@ -254,17 +273,19 @@ def stage_messy_local(params: ParamDict, root: str,
     if not os.path.isdir(root):
         raise file_sources.FileSourceError(
             'External data directory does not exist: {0}'.format(root))
-    index = _external_index(root)
     download_dir = download_directory(params)
     skip = set(key.upper() for key in chained_keys(params))
     operations: List[Tuple[str, str, Any, str]] = []
     inferred: Dict[str, Tuple[Any, List[str]]] = dict()
+    required = []
     for key in enabled_file_keys(params):
         if key.upper() in skip:
             continue
         fileobj = custom_const_classes.get_fileobj(params[key])
-        if fileobj is None or not fileobj.online:
-            continue
+        if fileobj is not None and fileobj.online:
+            required.append((key, fileobj))
+    index = _external_index(root, [fileobj for _, fileobj in required])
+    for key, fileobj in required:
         names = _external_names(fileobj, index)
         cache_dir = file_sources.cache_directory(download_dir, fileobj)
         if cache_dir is None:

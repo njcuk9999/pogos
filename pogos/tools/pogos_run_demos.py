@@ -257,6 +257,34 @@ def input_problems(demo_class: Any, steps: List[str]) -> List[str]:
     return problems
 
 
+def external_fileobjs(demo_class: Any, steps: List[str]) -> List[Any]:
+    """External files required by this demo and step selection."""
+    from aperocore.constants import custom_const_classes
+    from pogos.core import file_download
+    demo = demo_class()
+    for step in steps:
+        for method in demo.redsteps[step]:
+            method()
+    selected_levels = {step.split(':', 1)[0] for step in steps}
+    files = []
+    for key, const in demo.cdict.storage.items():
+        if not isinstance(const, custom_const_classes.FileObjectConst):
+            continue
+        fileobj = const.parse(const.value) if const.value is not None else None
+        if fileobj is None or not fileobj.online:
+            continue
+        step = file_download.step_for_key(key)
+        step_name = file_download.MAIN_INPUTS.get(key.upper())
+        if step is not None and step_name == step.name:
+            level_names = [level.name for level in
+                           file_download.definitions.REDUCTION_LEVELS]
+            level_index = level_names.index(step.level.name)
+            if any(level in selected_levels for level in level_names[:level_index]):
+                continue
+        files.append(fileobj)
+    return files
+
+
 def find_tasks() -> List[Dict[str, Any]]:
     """
     Find every demo and every reduction step combination it supports
@@ -286,12 +314,13 @@ def find_tasks() -> List[Dict[str, Any]]:
                     level, name = step.split(':', 1)
                     selection.setdefault(level, []).append(name)
                 problems = input_problems(type(demo), steps)
+                external = external_fileobjs(type(demo), steps)
                 tasks.append(dict(name=str(demo.get_prop('id')),
                                   instmode=instmode, demo=key,
                                   steps=list(steps), selection=selection,
                                   title=str(demo.get_prop('title')),
                                   runnable=len(problems) == 0,
-                                  problems=problems))
+                                  problems=problems, external_fileobjs=external))
     # one task per demo id (never run the same project twice)
     seen = set()
     unique = []
@@ -1282,9 +1311,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 2
     if args.demolocal:
         from pogos.core import file_download
+        external = []
+        for task in tasks:
+            for fileobj in task.get('external_fileobjs', []):
+                if fileobj not in external:
+                    external.append(fileobj)
         try:
             choices = file_download.resolve_messlocal_duplicates(
-                args.demolocal)
+                args.demolocal, external)
         except file_download.file_sources.FileSourceError as error:
             print(str(error), flush=True)
             return 2

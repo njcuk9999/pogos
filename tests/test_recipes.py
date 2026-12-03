@@ -31,12 +31,18 @@ def test_external_names_uses_mast_pid_observation_and_product():
 
 def test_messlocal_duplicate_prompt_shows_file_details(tmp_path,
                                                       monkeypatch):
-    first = tmp_path / 'old' / 'duplicate_rateints.fits'
-    second = tmp_path / 'new' / 'duplicate_rateints.fits'
+    first = tmp_path / 'old' / 'jw01366003001_seg001_nrs1_rateints.fits'
+    second = tmp_path / 'new' / first.name
+    unrelated = tmp_path / 'other' / 'duplicate.fits'
     first.parent.mkdir()
     second.parent.mkdir()
+    unrelated.parent.mkdir()
     first.write_bytes(b'a')
     second.write_bytes(b'b' * 2048)
+    unrelated.write_bytes(b'unrelated-one')
+    copy_dir = tmp_path / 'other-copy'
+    copy_dir.mkdir()
+    (copy_dir / unrelated.name).write_bytes(b'unrelated-two')
     prompts = []
 
     def choose(prompt):
@@ -44,13 +50,17 @@ def test_messlocal_duplicate_prompt_shows_file_details(tmp_path,
         return '2'
 
     monkeypatch.setattr('builtins.input', choose)
+    fileobj = FileObject(source='mast', pid=1366, obsnumber=3,
+                         product='rateints', match=[])
 
-    choices = file_download.resolve_messlocal_duplicates(str(tmp_path))
+    choices = file_download.resolve_messlocal_duplicates(
+        str(tmp_path), [fileobj])
 
     sorted_paths = sorted([str(first), str(second)])
     assert choices[first.name] == sorted_paths[1]
     assert str(first) in prompts[0]
     assert str(second) in prompts[0]
+    assert 'duplicate.fits' not in prompts[0]
     assert 'modified' in prompts[0]
     assert '2.0 KB' in prompts[0]
 
