@@ -69,6 +69,34 @@ def fits():
         yield importlib.import_module('astropy.io.fits')
 
 
+def test_bin_spectrum_conserves_flux_with_fractional_overlap():
+    """Rebin variable wavelength grids using overlap-weighted integration."""
+    science = load_functions('sorbet/general/science.py', ['bin_spectrum'])
+    first_wave = np.linspace(0.9, 1.2, 301)
+    second_wave = np.linspace(0.91, 1.19, 301)
+    wavelength = np.vstack([first_wave, second_wave])
+    spectra = np.full(wavelength.shape, 2.0)
+    errors = np.full(wavelength.shape, 0.1)
+
+    wave_tuple, actual_flux, actual_errors = science.bin_spectrum(
+        wavelength, spectra, errors, res=100,
+        binning_wavemin=1.01, binning_wavemax=1.04,
+        return_range=True)
+
+    centers, lower, upper = wave_tuple
+    assert centers.shape == actual_flux.shape == actual_errors.shape
+    assert centers[0, 0] == pytest.approx(1.01)
+    assert centers[0, -1] <= 1.04
+    assert centers[0, -1] > 1.03
+    np.testing.assert_allclose(centers[0], centers[1])
+    np.testing.assert_allclose(lower[0], lower[1])
+    np.testing.assert_allclose(upper[0], upper[1])
+    assert np.all(np.isfinite(actual_flux))
+    np.testing.assert_allclose(actual_flux, 2.0, rtol=1e-12)
+    assert np.all(actual_errors > 0)
+    assert np.all(actual_errors < 0.1)
+
+
 @pytest.mark.parametrize('trace', [1, 2, 3])
 @pytest.mark.parametrize('numbered', [False, True])
 @pytest.mark.parametrize('mode', ['JWST.NIRSPEC.G395H', 'GENERIC.MODE'])

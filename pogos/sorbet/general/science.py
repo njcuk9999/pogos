@@ -16,7 +16,6 @@ from pogos.core.external_imports import EXOTIC_LD_IMPORT_MESSAGES
 
 import os
 import pickle as pkl
-import warnings
 from typing import Any, Dict, Literal, List, Optional, Union
 import numpy as np
 from astropy.table import Table
@@ -24,7 +23,6 @@ from astropy.io import fits
 
 from scipy.signal import medfilt
 
-from aperocore import math as mp
 from aperocore.constants.param_functions import ParamDict
 from aperocore.core import drs_log
 from pogos.core import base
@@ -168,6 +166,8 @@ def load_slc(params: ParamDict, input_file: str,
     slcta_params = params.get('SORBET.SLCA')
     resolution_bin = slcta_params.rget('RESOLUTION_BIN', required=True,
                                        func=func_name)
+    binning_wavemin = slcta_params.get('BINNING_WAVEMIN', None)
+    binning_wavemax = slcta_params.get('BINNING_WAVEMAX', None)
     # check if the file exists
     if os.path.exists(input_file):
         filename = input_file
@@ -249,9 +249,13 @@ def load_slc(params: ParamDict, input_file: str,
     # -------------------------------------------------------------------------
     # bin data to right resolution
     if resolution_bin > 1:
-        wave_tuple, flux_bin, eflux_bin = bin_spectrum(wave, flux, eflux,
-                                                       res=resolution_bin,
-                                                       return_range=True)
+        binning_args = [wave, flux, eflux]
+        binning_kwargs = dict(res=resolution_bin,
+                              binning_wavemin=binning_wavemin,
+                              binning_wavemax=binning_wavemax,
+                              return_range=True)
+        wave_tuple, flux_bin, eflux_bin = bin_spectrum(
+            *binning_args, **binning_kwargs)
     # else native resolution
     else: 
         wave_bin = wave.copy()
@@ -272,64 +276,145 @@ def load_slc(params: ParamDict, input_file: str,
     return bjd, wave_tuple, flux_bin, eflux_bin, channel
 
 
-# TODO function from sossisse.instruments.defaults
-# TODO merge with the above function, but bug during saving table in spectral extraction
-# TODO: preferable to report mean wavelength of the bin and not the min value 
 def bin_spectrum(wavegrid: np.ndarray, spec_in: np.ndarray,
                  spec_err_in: np.ndarray, res: int = 100,
-                 return_range=False):
+                 binning_wavemin: Optional[float] = None,
+                 binning_wavemax: Optional[float] = None,
+                 return_range: bool = False):
     """
-    Bin the spectrum
-    Can take 1D or 2D arrays with shape (epochs, wavelength)
-    
-    :param wavegrid: np.ndarray, the wavelength grid
-    :param spec_in: np.ndarray, the in-transit
-    :param spec_err_in: np.ndarray, the in-transit error
-    :param return_range: bool, returns the wavelength bin ranges (low, high)
-        along with the binned spectrum.
-    
-    """
-    # get the wavelength bins
-    with warnings.catch_warnings(record=True) as _:
-        # log the wavelength
-        logwave = np.log(wavegrid / np.nanmin(wavegrid))
-        # get the wavelength binning
-        wbin = np.floor(logwave * res)
-    # create a wavebin, fluxbin and corresponding error vectors for output
-    if wbin.shape[0] == 1:
-        wave_bin = np.unique(wbin[~np.isnan(wbin)])
-    else:    
-        wave_bin = np.tile(np.unique(wbin[~np.isnan(wbin)]), 
-                            (wbin.shape[0], 1))
-    wave_low = np.zeros_like(wave_bin)
-    wave_high = np.zeros_like(wave_bin)
-    flux_bin = np.zeros_like(wave_bin)
-    err_bin = np.zeros_like(wave_bin)
-    # nframes and nbins
-    nframes, nbins = wave_bin.shape
+    Flux-conserving logarithmic rebinning of time-series spectra.
 
-    # loop around frames
-    for iframe in range(nframes):
-        # loop around bins in wavelength
-        for ibin in range(nbins):
-            # find all wavelengths in this bin
-            valid = wbin[iframe] == wave_bin[iframe, ibin]
-            # get the flux and error using odd_ratio_mean
-            flux, error = mp.odd_ratio_mean(spec_in[iframe, valid], 
-                                            spec_err_in[iframe, valid])
-            # push into array
-            wave_low[iframe, ibin] = np.nanmin(wavegrid[iframe, valid])
-            wave_high[iframe, ibin] = np.nanmax(wavegrid[iframe, valid])
-            # wave_bin the mean of the bin
-            wave_bin[iframe, ibin] = np.nanmean(wavegrid[iframe, valid])
-            flux_bin[iframe, ibin] = flux
-            err_bin[iframe, ibin] = error
-    # return the binned data
-    # TODO: best way to return the range of the bins not a Tuple?
+    Each integration may have its own strictly increasing wavelength grid.
+    Incomplete output bins and bins without valid flux/error inputs are NaN.
+
+    :param wavegrid: input wavelengths with shape (epochs, wavelengths)
+    :param spec_in: input flux densities with the same shape
+    :param spec_err_in: independent input uncertainties with the same shape
+    :param res: target resolving power (lambda / delta_lambda)
+    :param binning_wavemin: center of the first output bin; None uses the
+        minimum finite wavelength across the input map
+    :param binning_wavemax: maximum output-bin center; None uses the maximum
+        finite wavelength across the input map
+    :param return_range: return bin lower/upper edges with the centers
+
+    :return: output centers (or center/edge tuple), fluxes and uncertainties
+    """
+    # -------------------------------------------------------------------------
+    # Convert the inputs to floating point for consistent masking and NaNs.
+    # Always copy the caller's arrays to prevent accidental mutation.
+    wavelength = np.array(wavegrid, dtype=float)
+    spectra = np.array(spec_in, dtype=float)
+    errors = np.array(spec_err_in, dtype=float)
+    # A 1D wavelength grid may be shared by every integration.
+    if spectra.ndim != 2:
+        msg = 'Spectra must be a 2D array.'
+        raise ValueError(msg)
+    if wavelength.ndim == 1:
+        wavelength = np.broadcast_to(wavelength, spectra.shape)
+    # Every array must describe the same input pixels.
+    shapes = (wavelength.shape, spectra.shape, errors.shape)
+    if wavelength.shape != spectra.shape or errors.shape != spectra.shape:
+        msg = ('Shape mismatch: wavelength={0}, spectra={1}, errors={2}'
+               .format(*shapes))
+        raise ValueError(msg)
+    # Resolve None limits from the complete map so all integrations use the
+    # same output grid.
+    finite_wavelength = wavelength[np.isfinite(wavelength)]
+    if finite_wavelength.size == 0:
+        msg = 'The wavelength map has no finite values.'
+        raise ValueError(msg)
+    if binning_wavemin is None:
+        binning_wavemin = float(np.nanmin(finite_wavelength))
+    if binning_wavemax is None:
+        binning_wavemax = float(np.nanmax(finite_wavelength))
+    wave_min = float(binning_wavemin)
+    wave_max = float(binning_wavemax)
+    # Logarithmic bins require positive wavelengths and resolving power.
+    if res <= 0 or wave_min <= 0 or wave_max < wave_min:
+        msg = 'Invalid resolution or wavelength limits.'
+        raise ValueError(msg)
+    n_spec, n_wave = spectra.shape
+    if n_wave < 2:
+        msg = 'At least two input wavelengths are required.'
+        raise ValueError(msg)
+    # -------------------------------------------------------------------------
+    # Define a logarithmic grid with d(ln(lambda)) = 1 / resolution.
+    log_width = 1.0 / float(res)
+    n_bins = int(np.floor(np.log(wave_max / wave_min) / log_width)) + 1
+    centers = wave_min * np.exp(np.arange(n_bins) * log_width)
+    # Interior edges are geometric midpoints. Endpoint edges extend by half
+    # a logarithmic bin so the first and last centers remain centered.
+    output_edges = np.empty(n_bins + 1, dtype=float)
+    output_edges[1:-1] = np.sqrt(centers[:-1] * centers[1:])
+    output_edges[0] = centers[0] * np.exp(-log_width / 2.0)
+    output_edges[-1] = centers[-1] * np.exp(log_width / 2.0)
+    bin_widths = np.diff(output_edges)
+    # -------------------------------------------------------------------------
+    # Wavelength centers and edges are shared by every integration. Flux and
+    # uncertainty remain NaN until a bin has complete valid input coverage.
+    wave_bin = np.tile(centers, (n_spec, 1))
+    wave_low = np.tile(output_edges[:-1], (n_spec, 1))
+    wave_high = np.tile(output_edges[1:], (n_spec, 1))
+    flux_bin = np.full((n_spec, n_bins), np.nan)
+    err_bin = np.full((n_spec, n_bins), np.nan)
+    # Rebin each integration independently because its pixel edges may differ.
+    for index in range(n_spec):
+        wave = wavelength[index]
+        # Non-finite wavelength values cannot define safe pixel boundaries.
+        if not np.all(np.isfinite(wave)):
+            continue
+        if np.any(np.diff(wave) <= 0):
+            msg = ('Wavelength grid for integration {0} is not strictly '
+                   'increasing.'.format(index))
+            raise ValueError(msg)
+        # Convert wavelength samples to pixel intervals. Endpoint intervals
+        # are extrapolated using the first and last neighboring spacing.
+        input_edges = np.empty(n_wave + 1, dtype=float)
+        input_edges[1:-1] = 0.5 * (wave[:-1] + wave[1:])
+        input_edges[0] = wave[0] - 0.5 * (wave[1] - wave[0])
+        input_edges[-1] = wave[-1] + 0.5 * (wave[-1] - wave[-2])
+        # Integrate each input pixel using its exact overlap with each bin.
+        for output_index in range(n_bins):
+            output_low = output_edges[output_index]
+            output_high = output_edges[output_index + 1]
+            upper_overlap = np.minimum(input_edges[1:], output_high)
+            lower_overlap = np.maximum(input_edges[:-1], output_low)
+            overlap_width = upper_overlap - lower_overlap
+            overlap = np.maximum(0.0, overlap_width)
+            # Only finite, positive-uncertainty pixels can be propagated.
+            overlap_positive = overlap > 0
+            finite_flux = np.isfinite(spectra[index])
+            finite_error = np.isfinite(errors[index])
+            positive_error = errors[index] > 0
+            valid = (overlap_positive & finite_flux & finite_error
+                     & positive_error)
+            if not np.any(valid):
+                continue
+            # Reject partial bins rather than interpreting incomplete coverage
+            # as a full-bin average. Tolerance covers floating-point roundoff.
+            valid_overlap = overlap[valid]
+            coverage = np.sum(valid_overlap)
+            if coverage < bin_widths[output_index] * 0.999:
+                continue
+            # Flux density is integrated with overlap weights, then normalized
+            # by the complete output-bin width to conserve flux.
+            valid_flux = spectra[index, valid]
+            weighted_flux = valid_flux * valid_overlap
+            flux_integral = np.sum(weighted_flux)
+            flux_value = flux_integral / bin_widths[output_index]
+            flux_bin[index, output_index] = flux_value
+            # Independent variances add after weighting. The square root is
+            # taken only after the complete variance sum.
+            valid_error = errors[index, valid]
+            weighted_error = valid_error * valid_overlap
+            variance = np.sum(weighted_error ** 2)
+            error_value = np.sqrt(variance) / bin_widths[output_index]
+            err_bin[index, output_index] = error_value
+    # -------------------------------------------------------------------------
+    # Keep the optional center/edge tuple expected by SORBET plotting and LD.
     if return_range:
         return (wave_bin, wave_low, wave_high), flux_bin, err_bin
-    else:
-        return wave_bin, flux_bin, err_bin
+    return wave_bin, flux_bin, err_bin
 
 
 def find_outliers(params: ParamDict, data_table: Table,

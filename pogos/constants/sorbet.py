@@ -397,8 +397,18 @@ SORBET_CDict.add('PLOT_PATH', value=f'slca{os.sep}plots',  dtype=str,
 # Resolution to bin the spectral light curves
 SORBET_CDict.add('RESOLUTION_BIN', value=100, dtype=int, source=__NAME__,
                 user=True, active=True, group=cgroup,
-                description='Define the spectral resolution to bin to prior to fitting. '
-                'For native resolution set to -1')
+                description='Define the spectral resolution to bin to prior to '
+                            'fitting. For native resolution set to -1')
+SORBET_CDict.add('BINNING_WAVEMIN', value=None, dtype=float, source=__NAME__,
+                user=True, active=True, group=cgroup,
+                description='Center wavelength of the first logarithmic '
+                            'spectral bin. None uses the minimum finite '
+                            'wavelength in each loaded spectral product.')
+SORBET_CDict.add('BINNING_WAVEMAX', value=None, dtype=float, source=__NAME__,
+                user=True, active=True, group=cgroup,
+                description='Maximum center wavelength of the logarithmic '
+                            'spectral bins. None uses the maximum finite '
+                            'wavelength in each loaded spectral product.')
 
 # Juliet parameters
 SORBET_CDict.add('JULIET_PARAMETERS', value=None, dtype=list, dtypei=str,
