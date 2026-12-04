@@ -156,13 +156,13 @@ for _key, _desc in _s1_saves:
 # which steps to skip
 NAMELESS_CDict.add('skip_dc', value=True, dtype=bool, source=__NAME__,
                    user=True, active=True, group=cgroup,
-                   description='Skip the dark current step')
+                   description='Skip JWST Stage 1 dark-current subtraction.')
 NAMELESS_CDict.add('skip_jd', value=False, dtype=bool, source=__NAME__,
                    user=True, active=True, group=cgroup,
                    description='Skip the jump detection step')
 NAMELESS_CDict.add('skip_gain', value=True, dtype=bool, source=__NAME__,
                    user=True, active=True, group=cgroup,
-                   description='Skip the gain scaling step')
+                   description='Skip JWST Stage 1 gain-scale correction.')
 
 
 # =============================================================================
@@ -226,7 +226,7 @@ NAMELESS_CDict.add('plotting', value=True, dtype=bool, source=__NAME__,
                    description='Produce and save the diagnostic plots')
 NAMELESS_CDict.add('dpi', value=300, dtype=int, source=__NAME__, user=True,
                    active=True, group=cgroup,
-                   description='dpi of the figures')
+                   description='Resolution in dots per inch for saved PREP plots.')
 
 
 # =============================================================================
@@ -290,7 +290,7 @@ NAMELESS_CDict.add('plotting', value=True, dtype=bool, source=__NAME__,
                    description='Produce and save the diagnostic plots')
 NAMELESS_CDict.add('dpi', value=300, dtype=int, source=__NAME__, user=True,
                    active=True, group=cgroup,
-                   description='dpi of the figures')
+                   description='Resolution in dots per inch for custom-step plots.')
 
 
 # =============================================================================
@@ -309,7 +309,7 @@ NAMELESS_CDict.add('plotting', value=True, dtype=bool, source=__NAME__,
                    description='Produce and save the diagnostic plots')
 NAMELESS_CDict.add('dpi', value=300, dtype=int, source=__NAME__, user=True,
                    active=True, group=cgroup,
-                   description='dpi of the figures')
+                   description='Resolution in dots per inch for extraction plots.')
 
 
 # =============================================================================

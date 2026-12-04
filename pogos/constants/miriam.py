@@ -88,7 +88,7 @@ MIRIAM_CDict.add('OUTPUT_PATH', value='outputs', dtype=str,
 # the plot path
 MIRIAM_CDict.add('PLOT_PATH', value='plots', dtype=str,
                  source=__NAME__, active=False, user=False, group=cgroup,
-                 description='The plot path')
+                 description='Directory where MIRIAM writes diagnostic plots.')
 
 # =============================================================================
 # Definition of inputs related to plots
@@ -107,7 +107,7 @@ MIRIAM_CDict.add('SHOW', value=False, dtype=bool,
 # output(s) type of figure
 MIRIAM_CDict.add('FIGURE_TYPES', value=['png', 'pdf'], dtype=list, dtypei=str,
                  source=__NAME__, user=True, active=True, group=cgroup,
-                 description='output(s) type of figure')
+                 description='File formats written for MIRIAM figures, such as png and pdf.')
 # -----------------------------------------------------------------------------
 # Whether to plot the pedestal in the correction plots
 MIRIAM_CDict.add('CORR_PLOT_PEDESTAL', value=True, dtype=bool,
@@ -122,14 +122,16 @@ MIRIAM_CDict.add_group(cgroup, source=__NAME__, user=True, active=True,
                        description='Definition of inputs related to the data')
 # -----------------------------------------------------------------------------
 # Raw files
-fdesc = ('The files (normally rateints) to process. PATHS.INPUT_PATH '
-         'defaults to {GLOBAL.DATA_PATH}/projects/{GLOBAL.PROJECT_NAME}/'
-         'miriam/inputs/ (relative paths are relative to .../miriam/). When '
-         'a pre-extraction step (e.g. TSOVORE) runs first, these are '
-         'replaced by its outputs and are not downloaded.')
+fdesc = 'Input JWST files, normally rateints products, for MIRIAM.'
+flong_desc = (
+    'Files to process. PATHS.INPUT_PATH defaults to '
+    '{GLOBAL.DATA_PATH}/projects/{GLOBAL.PROJECT_NAME}/miriam/inputs/. '
+    'When a pre-extraction step such as TSOVORE runs first, routed outputs '
+    'replace these files and they are not downloaded.')
 MIRIAM_CDict.addc('FILES', value=None, dtype=list, dtypei=str,
                   not_none=False, source=__NAME__, user=True, active=True,
                   group=cgroup, description=fdesc,
+                  long_description=flong_desc,
                   const_class=custom_const_classes.FileObjectConst,
                   path_key='PATHS.INPUT_PATH', product='rateints')
 # -----------------------------------------------------------------------------

@@ -1310,9 +1310,17 @@ class PogosGuiApp(webapp.GuiApp):
 
         :return: Response, json (see probe.probe_demo_catalog)
         """
-        _ = request
+        refresh = str(request.arg('refresh', '') or '').lower() in (
+            '1', 'true', 'yes')
         self.demo_ready.wait(PROBE_TIMEOUT)
         with self.demo_counts_lock:
+            if refresh:
+                self.demo_catalog = None
+                self.demo_counts = None
+                with self.demo_lock:
+                    self.demo_preload.clear()
+                    self.demo_loaded.clear()
+                    self.demo_cache.clear()
             if self.demo_catalog is None:
                 result = self._run_probe(['demo-catalog'])
                 if 'error' in result:

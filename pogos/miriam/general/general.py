@@ -75,6 +75,15 @@ def run_miriam(params: ParamDict, pre_inst: Dict[str, Any]) -> ParamDict:
     progress.start_substep(mplan.MI_INPUTS)
     if tsovore_inst is not None:
         params = tsovore_input(params, tsovore_inst)
+    else:
+        miriam_params = params.get('MIRIAM')
+        input_dir = miriam_params.rget('PATHS.INPUT_PATH', required=True,
+                                       func=func_name)
+        routed_files = pogos_general.route_step_inputs(params, pre_inst,
+                                                       input_dir)
+        if routed_files:
+            params['MIRIAM.INPUTS.FILES'] = [os.path.basename(path)
+                                            for path in routed_files]
     # ----------------------------------------------------------------------
 
     # get miriam specific parameters

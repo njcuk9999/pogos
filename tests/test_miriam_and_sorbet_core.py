@@ -59,6 +59,17 @@ def test_module_directories_use_global_project_and_absolute_override(
     assert params['GLOBAL.PROJECT_NAME'] == 'shared-project'
 
 
+def test_miriam_prefix_uses_flat_param_view():
+    package = Path(__file__).parents[1] / 'pogos' / 'miriam' / 'general'
+
+    for filename in ('science.py', 'io.py'):
+        source = (package / filename).read_text()
+        assert "mparams['INPUTS']['PREFIX']" not in source
+        assert "mparams['INPUTS.PREFIX']" in source
+    io_source = (package / 'io.py').read_text()
+    assert "mparams.get('PATHS.OUTPUT_PATH')" not in io_source
+
+
 def test_miriam_unique_id_format(monkeypatch):
     monkeypatch.setattr(
         miriam_general.pogos_general,

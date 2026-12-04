@@ -158,6 +158,8 @@ PRE_NAMELESS = RedStep(
     generic_run_dir=False)
 PRE_EUREKA = RedStep(
     'PRE_EUREKA', 'RUN.PRE_EUREKA', PRE_EXTRACTION, STANDARD_JWST_MODES,
+    input_files=InputFiles('EUREKA.STAGE1.FILES',
+                           'EUREKA.PATHS.IN_S1_PATH'),
     sub_prefixes=('EUREKA.STAGE1', 'EUREKA.STAGE2'),
     shared_prefixes=('EUREKA.GENERAL',), generic_run_dir=False)
 PRE_JWST = RedStep(
@@ -184,6 +186,8 @@ EXT_NAMELESS = RedStep(
     generic_run_dir=False)
 EXT_EUREKA = RedStep(
     'EXT_EUREKA', 'RUN.EXT_EUREKA', EXTRACTION, STANDARD_JWST_MODES,
+    input_files=InputFiles('EUREKA.STAGE3.FILES',
+                           'EUREKA.PATHS.IN_S3_PATH'),
     sub_prefixes=('EUREKA.STAGE3',), shared_prefixes=('EUREKA.GENERAL',),
     generic_run_dir=False)
 EXT_JWST = RedStep(
@@ -203,6 +207,8 @@ SORBET_SLCA = RedStep(
 POST_EUREKA = RedStep(
     'POST_EUREKA', 'RUN.POST_EUREKA', POST_EXTRACTION,
     STANDARD_JWST_MODES,
+    input_files=InputFiles('EUREKA.STAGE4.FILES',
+                           'EUREKA.STAGE4.inputdir'),
     sub_prefixes=('EUREKA.STAGE4', 'EUREKA.STAGE5', 'EUREKA.STAGE6'),
     shared_prefixes=('EUREKA.GENERAL',), generic_run_dir=False)
 POST_JWST = RedStep(

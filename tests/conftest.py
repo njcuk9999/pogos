@@ -15,6 +15,15 @@ def _ensure_module(name: str) -> types.ModuleType:
 aperocore = _ensure_module("aperocore")
 aperocore_constants = _ensure_module("aperocore.constants")
 aperocore_core = _ensure_module("aperocore.core")
+aperocore_progress = _ensure_module("aperocore.progress")
+aperocore.progress = aperocore_progress
+aperocore_progress.set_writer = lambda *args, **kwargs: None
+aperocore_progress.set_tags = lambda *args, **kwargs: None
+aperocore_progress.close_all = lambda *args, **kwargs: None
+aperocore_progress.mark = lambda *args, **kwargs: None
+aperocore_progress.step = lambda *args, **kwargs: None
+aperocore_progress.advance = lambda *args, **kwargs: None
+aperocore_progress.node = lambda name, desc='': {'name': name, 'desc': desc}
 
 param_functions = _ensure_module("aperocore.constants.param_functions")
 constant_functions = _ensure_module("aperocore.constants.constant_functions")
@@ -55,6 +64,9 @@ class ConstantsDict(dict):
         return None
 
     def add(self, key, value=None, **kwargs):
+        self[key] = value
+
+    def addc(self, key, value=None, **kwargs):
         self[key] = value
 
 

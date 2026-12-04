@@ -176,7 +176,7 @@ def merge_inputs(params: ParamDict) -> MergedReturn:
     input_validation.check_input_data_headers(params, input_paths)
     # -------------------------------------------------------------------------
     # set prefix (for use in output files)
-    mparams['INPUTS']['PREFIX'] = load_functions.common_prefix(input_basenames)
+    mparams['INPUTS.PREFIX'] = load_functions.common_prefix(input_basenames)
     # -------------------------------------------------------------------------
     # attempt to load merged data from previous run
     if use_previous_merged_data:

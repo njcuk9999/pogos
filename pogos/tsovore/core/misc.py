@@ -152,12 +152,11 @@ class Step:
         value['KWARGS'] = self.kwargs
         value['FNAME'] = self.fname
         value['FTYPE'] = self.ftype
-        # set the description
-        description = str(STEP_DESCRIPTION)
-        # deal with flvaour descriptions
+        # set the short and expanded descriptions
+        long_description = str(STEP_DESCRIPTION)
         for flavour in self.descs:
-            description += (f'\nFlavour={flavour} notes:'
-                            f'\n{self.descs[flavour]}\n')
+            long_description += (f'\nFlavour={flavour} notes:'
+                                 f'\n{self.descs[flavour]}\n')
         # generate step name for title
         step_name = self.name.replace('_', ' ').title()
         # push into arguments to add to the call of cdict
@@ -167,7 +166,8 @@ class Step:
         ckwargs['dtype'] = dict
         ckwargs['source'] = source
         ckwargs['group'] = group
-        ckwargs['description'] = description.format(step_name)
+        ckwargs['description'] = f'Configure the {step_name} pipeline step.'
+        ckwargs['long_description'] = long_description.format(step_name)
         ckwargs['user'] = True
         ckwargs['active'] = True
         ckwargs['tex_arg'] = True

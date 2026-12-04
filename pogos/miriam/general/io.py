@@ -100,7 +100,7 @@ def out_wlc_file(params: ParamDict, ptbl: Table) -> str:
     # get miriam parameters
     mparams = params.get('MIRIAM')
     # get the output directory
-    output_dir = mparams.get('PATHS.OUTPUT_PATH')
+    output_dir = mparams.rget('PATHS.OUTPUT_PATH', required=True)
     # get columns names to keep
     rtable = Table()
     rtable['Time'] = ptbl['int_start_BJD_TDB']
@@ -132,7 +132,7 @@ def out_wlc_file(params: ParamDict, ptbl: Table) -> str:
     # -------------------------------------------------------------------------
     # construct the fits filename
     filename = os.path.join(output_dir, '{prefix}_wlc.fits')
-    filename = filename.format(prefix=mparams['INPUTS']['PREFIX'])
+    filename = filename.format(prefix=mparams['INPUTS.PREFIX'])
     # save the fits file
     pogos_io.save_fits(params, filename, datalist=datalist,
                        datatypes=datatypes, datanames=datanames,
@@ -156,11 +156,11 @@ def save_eureka(params: ParamDict, ptbl: Table) -> str:
     # get miriam parameters
     mparams = params.get('MIRIAM')
     # get the output directory
-    output_dir = mparams.get('PATHS.OUTPUT_PATH')
+    output_dir = mparams.rget('PATHS.OUTPUT_PATH', required=True)
     # -------------------------------------------------------------------------
     # construct the fits filename
     filename = os.path.join(output_dir, '{prefix}_wlc.h5')
-    filename = filename.format(prefix=mparams['INPUTS']['PREFIX'])
+    filename = filename.format(prefix=mparams['INPUTS.PREFIX'])
     # -------------------------------------------------------------------------
     # attempt to install astraeus package
     try:

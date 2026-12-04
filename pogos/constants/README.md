@@ -16,11 +16,10 @@ Please add any constant as follows
 CDict.add('PLOTTING', value=0, dtype=int,
           source=__NAME__, user=True,
           active=True, group=cgroup, options=[0, 1, 2, 3],
-          description='Plotting mode: '
-                      '\n\t0: No plots'
-                      '\n\t1: Only show plots '
-                      '\n\t2: Only save plots to file '
-                      '\n\t3: Show and save plots to file')
+          description='Plot display and save mode (0-3).',
+          long_description=('Plotting mode options: 0 disables plots; '
+                            '1 displays plots; 2 saves plots to files; and '
+                            '3 both displays and saves plots.'))
 ```
 
 
@@ -45,7 +44,8 @@ group: str, the group this constant belongs to
 user: bool, whether the constant is a user constant
 active: bool, whether the constant is active in constant files
                (for user config file generation)
-description: str, the description for this constant
+description: str, concise YAML/control text (256 characters or fewer)
+long_description: str or None, optional expanded hover and Docs text
 author: str, the author of this constant (i.e. who to contact)
 parent: str, the parent of this constant (if a constant is
                related to or comes from another constant)

@@ -13,6 +13,7 @@ Created on 2024-10-29 at 09:30
 from importlib import metadata
 
 from aperocore.constants import constant_functions
+from aperocore.constants import custom_const_classes
 
 from pogos.core import base
 
@@ -134,6 +135,41 @@ for _stage in range(6):
     cgroup = f'STAGE{_stage+1}'
     Eureka_CDict.add_group(cgroup, description=group_desc[_stage],
                            source=__NAME__, user=True, active=True)
+
+# POGOS data-management inputs. Eureka discovers files from each stage's
+# inputdir; these constants are not passed to Eureka directly.
+eureka_inputs = {
+    1: ('uncal', 'PATHS.IN_S1_PATH'),
+    3: ('calints', 'PATHS.IN_S3_PATH'),
+    4: (None, 'STAGE4.inputdir'),
+}
+for _stage, (product, path_key) in eureka_inputs.items():
+    cgroup = f'STAGE{_stage}'
+    stage_note = ''
+    if _stage == 1:
+        stage_note = (' Stage 2 consumes the Stage 1 output through '
+                      'IN_S2_PATH and therefore has no separate external '
+                      'file declaration.')
+    elif _stage == 3:
+        stage_note = (' Stage 3 is the entry point for the extraction '
+                      'flavour.')
+    elif _stage == 4:
+        stage_note = (' Stage 4 is the entry point for the post-extraction '
+                      'flavour; Eureka Stage 3 SpecData.h5 may also be '
+                      'supplied by the preceding extraction step.')
+    fdesc = f'Input JWST files for the Eureka Stage {_stage} entry point.'
+    flong_desc = (
+        f'POGOS-managed input files for Eureka Stage {_stage}. POGOS uses '
+        'this constant for local/MAST/POGOS data management and stages files '
+        'into the Eureka input directory; it is not passed to Eureka '
+        'directly.' + stage_note + ' Routed outputs from an earlier POGOS '
+        'level replace these files and are not downloaded.')
+    Eureka_CDict.addc('FILES', value=None, dtype=list, dtypei=str,
+                      not_none=False, source=__NAME__, user=True, active=True,
+                      group=cgroup, description=fdesc,
+                      long_description=flong_desc,
+                      const_class=custom_const_classes.FileObjectConst,
+                      path_key=path_key, product=product)
 
 # =============================================================================
 # Settings imported directly from Eureka (Do not touch)
@@ -838,6 +874,76 @@ Eureka_CDict.add('outputdir', value='Stage6', dtype=str, options=None,
                  source=__NAME__, user=True, active=True, not_none=True,
                  group=cgroup, description=None)
 # <<< END AUTO-GENERATED ECF CONSTANTS <<<
+
+# POGOS-specific help survives regeneration of the ECF-derived block above.
+_eureka_descriptions = {
+    'STAGE1.suffix': 'Input FITS product suffix consumed by Stage 1.',
+    'STAGE2.suffix': 'Calibrated FITS product suffix consumed by Stage 2.',
+    'STAGE3.suffix': 'Calibrated FITS product suffix consumed by Stage 3.',
+    'STAGE3.ncpu': 'Number of CPU processes used by Stage 3.',
+    'STAGE3.save_output': 'Save Stage 3 outputs for Eureka Stage 4.',
+    'STAGE4.logg': 'Stellar surface gravity log g used for limb darkening.',
+    'STAGE4.metallicity': 'Stellar metallicity in dex used for limb darkening.',
+    'STAGE5.GP_package': 'Gaussian-process package used for the light-curve fit.',
+    'STAGE5.kernel_inputs': 'Names of variables passed into the GP kernel.',
+    'STAGE1.skip_saturation': 'Skip the JWST saturation correction.',
+    'STAGE1.skip_refpix': 'Skip the JWST reference-pixel correction.',
+    'STAGE1.skip_linearity': 'Skip the detector linearity correction.',
+    'STAGE1.skip_dark_current': 'Skip the JWST dark-current correction.',
+    'STAGE1.skip_jump': 'Skip jump detection in Stage 1.',
+    'STAGE1.skip_ramp_fitting': 'Skip fitting the detector ramps.',
+    'STAGE1.custom_linearity': 'Use a custom linearity calibration file.',
+    'STAGE1.grouplevel_bg': 'Subtract a background at each ramp group.',
+    'STAGE1.ncpu': 'Number of CPU processes used by Stage 1.',
+    'STAGE1.bg_y1': 'First detector row included in background fitting.',
+    'STAGE1.bg_y2': 'Last detector row included in background fitting.',
+    'STAGE1.bg_deg': 'Polynomial degree used for background fitting.',
+    'STAGE1.p3thresh': 'Sigma threshold for Stage 1 background outlier rejection.',
+    'STAGE1.isplots_S1': 'Stage 1 diagnostic plot level.',
+    'STAGE1.nplots': 'Maximum number of Stage 1 diagnostic plots.',
+    'STAGE1.hide_plots': 'Close diagnostic plots instead of displaying them.',
+    'STAGE1.verbose': 'Print detailed Stage 1 processing messages.',
+    'STAGE1.inputdir': 'Input directory relative to the Eureka top directory.',
+    'STAGE1.outputdir': 'Stage 1 output directory relative to the Eureka top directory.',
+    'STAGE2.inputdir': 'Stage 2 input directory relative to the Eureka top directory.',
+    'STAGE2.outputdir': 'Stage 2 output directory relative to the Eureka top directory.',
+    'STAGE3.outputdir': 'Stage 3 output directory relative to the Eureka top directory.',
+    'STAGE4.outputdir': 'Stage 4 output directory relative to the Eureka top directory.',
+    'STAGE5.run_nsteps': 'Number of emcee production steps.',
+    'STAGE5.run_nwalkers': 'Number of walkers used by emcee.',
+    'STAGE5.run_bound': 'Prior-volume bounding method used by dynesty.',
+    'STAGE5.run_sample': 'Proposal sampling method used by dynesty.',
+    'STAGE5.run_tol': 'Dynesty convergence tolerance.',
+    'STAGE5.tune': 'Number of NUTS tuning iterations.',
+    'STAGE5.draws': 'Number of NUTS samples to draw after tuning.',
+    'STAGE5.chains': 'Number of independent NUTS chains.',
+    'STAGE5.target_accept': 'Target NUTS acceptance probability between 0 and 1.',
+    'STAGE5.outputdir': 'Stage 5 output directory relative to the Eureka top directory.',
+    'STAGE6.outputdir': 'Stage 6 output directory relative to the Eureka top directory.',
+}
+if hasattr(Eureka_CDict, 'storage'):
+    for _eureka_key, _eureka_description in _eureka_descriptions.items():
+        Eureka_CDict.storage[_eureka_key].description = _eureka_description
+
+_eureka_long_descriptions = {
+    'STAGE5.run_myfuncs': (
+        'Comma-separated light-curve model functions. Supported models '
+        'include batman_tr, batman_ecl, catwoman_tr, sinusoid_pc, '
+        'quasilambert_pc, poet_tr, poet_ecl, poet_pc, fleck_tr, starry, '
+        'expramp, polynomial, step, and their configured variants.'),
+    'STAGE6.y_params': (
+        'Parameter names exactly as entered in the Stage 5 EPF. Stage 6 also '
+        'permits rp^2, 1/r1, 1/r4, fn, pc_amp, pc_offset, amp_order1, '
+        'amp_order2, offset_order1, offset_order2, morning_limb, and '
+        'evening_limb where applicable.'),
+}
+if hasattr(Eureka_CDict, 'storage'):
+    Eureka_CDict.storage['STAGE5.run_myfuncs'].description = (
+        'Comma-separated light-curve model functions for Stage 5.')
+    Eureka_CDict.storage['STAGE6.y_params'].description = (
+        'Stage 5 fitted parameter names plotted on the y-axis.')
+    for _eureka_key, _eureka_description in _eureka_long_descriptions.items():
+        Eureka_CDict.storage[_eureka_key].long_description = _eureka_description
 
 
 # =============================================================================

@@ -223,7 +223,7 @@ def step_output_files(instance: Any) -> Tuple[Optional[str], List[str]]:
 
 
 def route_step_inputs(params: ParamDict, instances: Optional[Dict[str, Any]],
-                      dest_dir: Optional[str]):
+                      dest_dir: Optional[str]) -> List[str]:
     """
     Copy the outputs of predecessor step instances into a destination input
     directory.
@@ -241,13 +241,14 @@ def route_step_inputs(params: ParamDict, instances: Optional[Dict[str, Any]],
     :param params: ParamDict, the parameter dictionary of constants
     :param instances: dict or None, the predecessor step instances
     :param dest_dir: str or None, the destination input directory
-    :return: None
+    :return: list, absolute paths of files available in the destination
     """
     # set function name
     func_name = f'{__NAME__}.route_step_inputs()'
+    routed_files = []
     # deal with nothing to do
     if dest_dir is None or not instances:
-        return
+        return routed_files
     # loop around the predecessor instances
     for key in instances:
         instance = instances[key]
@@ -278,6 +279,8 @@ def route_step_inputs(params: ParamDict, instances: Optional[Dict[str, Any]],
             WLOG(params, '', msg.format(key, os.path.basename(src)))
             # copy the file
             shutil.copy(src, dst)
+            routed_files.append(os.path.abspath(dst))
+    return sorted(set(routed_files))
 
 # =============================================================================
 # Start of code

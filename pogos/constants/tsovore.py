@@ -102,7 +102,7 @@ TSOVORE_CDict.add('OUTPUT_PATH', value='outputs', dtype=str,
 # the plot path
 TSOVORE_CDict.add('PLOT_PATH', value='plots', dtype=str,
                  source=__NAME__, active=False, user=False, group=cgroup,
-                 description='The plot path')
+                 description='Directory where TSOVORE writes diagnostic plots.')
 
 
 # =============================================================================
@@ -122,7 +122,7 @@ TSOVORE_CDict.add('SHOW', value=False, dtype=bool,
 # output(s) type of figure
 TSOVORE_CDict.add('FIGURE_TYPES', value=['png', 'pdf'], dtype=list, dtypei=str,
                  source=__NAME__, user=True, active=True, group=cgroup,
-                 description='output(s) type of figure')
+                 description='File formats written for TSOVORE figures, such as png and pdf.')
 # -----------------------------------------------------------------------------
 # Whether to plot the pedestal in the correction plots
 TSOVORE_CDict.add('CORR_PLOT_PEDESTAL', value=True, dtype=bool,
@@ -143,16 +143,20 @@ TSOVORE_CDict.add('INSTRUMENTMODE', value=None, dtype=str, not_none=True,
                   source=__NAME__, user=True, active=True,
                   options=instrument_names,
                   cmd_arg='instmode', group=cgroup,
-                  description='Instrument mode e.g. one of the following: {0}'
-                              ''.format('\n\t'.join(instrument_names)))
+                  description='JWST instrument mode used by the TSOVORE pipeline.',
+                  long_description=('Supported instrument modes:\n' +
+                                    '\n'.join(instrument_names)))
 # -----------------------------------------------------------------------------
 # Raw files
-fdesc = ('The raw files (normally uncal) to process. PATHS.INPUT_PATH '
-         'defaults to {GLOBAL.DATA_PATH}/projects/{GLOBAL.PROJECT_NAME}/'
-         'tsovore/inputs/ (relative paths are relative to .../tsovore/).')
+fdesc = ('Input raw JWST files, normally uncal products, for TSOVORE.')
+flong_desc = (
+    'Raw files to process. PATHS.INPUT_PATH defaults to '
+    '{GLOBAL.DATA_PATH}/projects/{GLOBAL.PROJECT_NAME}/tsovore/inputs/; '
+    'relative paths are resolved from the TSOVORE directory.')
 TSOVORE_CDict.addc('FILES', value=None, dtype=list, dtypei=str,
                    not_none=False, source=__NAME__, user=True, active=True,
                    group=cgroup, description=fdesc,
+                   long_description=flong_desc,
                    const_class=custom_const_classes.FileObjectConst,
                    path_key='PATHS.INPUT_PATH', product='uncal')
 # -----------------------------------------------------------------------------

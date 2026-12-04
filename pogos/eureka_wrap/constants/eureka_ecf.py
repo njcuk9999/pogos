@@ -329,42 +329,38 @@ def write_ecf_from_cdict(cdict: ConstDict, cgroup: str, filename: str) -> str:
     return filename
 
 
-def ecf_from_params(params: ParamDict, stage=int):
-    """
+def ecf_from_params(params: ParamDict, stage: int) -> str:
+    """Write one Eureka stage's parameters to an ECF file.
 
-    :param params:
-    :param stage:
-    :return:
+    :param params: root POGOS parameter dictionary
+    :param stage: Eureka stage number
+    :return: str, absolute directory containing the generated ECF file
     """
-    # get ecf path
+    stage_key = f'EUREKA.STAGE{stage}'
+    stage_params = params.get(stage_key)
     ecf_path = str(params['EUREKA.PATHS.ECF_PATH'])
-    # get the event label
     eventlabel = str(params['EUREKA.GENERAL.EVENTLABEL'])
-    # set filename
     ecf_filename = f'S{stage}_{eventlabel}.ecf'
-    # construct absolute path
     abs_ecf_path = os.path.join(ecf_path, ecf_filename)
-    # storage for writing
     lines = []
-    # loop around parameters (assume it is the correct sub-dictionary
-    for key in params:
-        # get instance (cdict entry)
-        const = params.instances[key]
-        # deal with missing instance
-        if const is None:
+    for key in stage_params.keys():
+        if key == 'FILES':
             continue
-        # format value string
-        value_str = _format_ecf_value(const.value, const.dtype)
-        # construct a description (if description given)
-        if const.description:
-            lines.append('{0:<24s} {1}  # {2}'.format(const.name, value_str,
-                                                      const.description))
+        full_key = f'{stage_key}.{key}'
+        const = params.instances.get(full_key)
+        dtype = const.dtype if const is not None else None
+        name = const.name if const is not None else key.lower()
+        description = const.description if const is not None else None
+        value_str = _format_ecf_value(params[full_key], dtype)
+        if description:
+            lines.append('{0:<24s} {1}  # {2}'.format(
+                name, value_str, description))
         else:
-            lines.append('{0:<24s} {1}'.format(const.name, value_str))
-    # write the file
+            lines.append('{0:<24s} {1}'.format(name, value_str))
+    os.makedirs(ecf_path, exist_ok=True)
     with open(abs_ecf_path, 'w') as ecf_file:
         ecf_file.write('\n'.join(lines) + '\n')
-    return abs_ecf_path
+    return ecf_path
 
 
 # =============================================================================

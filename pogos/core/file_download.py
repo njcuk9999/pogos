@@ -48,6 +48,9 @@ MAIN_INPUTS = {'TSOVORE.INPUTS.FILES': 'TSOVORE',
                'MIRIAM.INPUTS.FILES': 'MIRIAM',
                'SORBET.WLCA.INPUT_FILE': 'SORBET.WLCA',
                'SORBET.SLCA.INPUT_FILE': 'SORBET.SLCA'}
+for _step in definitions.RED_STEPS:
+    if _step.input_files is not None:
+        MAIN_INPUTS[_step.input_files.files_key] = _step.name
 # The default directory names for SOSSISSE path keys (relative to RUN_PATH)
 SOSSISSE_DIRS = {'RAWPATH': 'inputs', 'CALIBPATH': 'calibration'}
 # The download cache directory (relative to GLOBAL.DATA_PATH)
@@ -67,12 +70,18 @@ def step_for_key(key: str) -> Optional[Any]:
 
     :param key: str, the parameter key e.g. SOSSISSE.GENERAL.FLATFILE
 
-    :return: RedStep or None, the longest matching step name prefix
+    :return: RedStep or None, the owning step
     """
+    key_upper = key.upper()
     # longest prefix wins (SORBET.WLCA before SORBET)
     best = None
     for step in definitions.RED_STEPS:
-        if key.upper().startswith(step.name.upper() + '.'):
+        owned_keys = []
+        if step.input_files is not None:
+            owned_keys = [step.input_files.files_key,
+                          step.input_files.path_key]
+        if (key_upper in [owned_key.upper() for owned_key in owned_keys]
+                or key_upper.startswith(step.name.upper() + '.')):
             if best is None or len(step.name) > len(best.name):
                 best = step
     return best
@@ -351,10 +360,8 @@ def module_directory(params: ParamDict, key: str, path_key: str) -> str:
     # SOSSISSE has its own directory layout
     if path_key.upper().startswith('SOSSISSE.PATHS.'):
         return _sossisse_directory(params, path_key)
-    # other modules use the POGOS layout
-    step = step_for_key(path_key)
-    pmode = path_key.split('.')[0].lower() if step is None else (
-        step.name.split('.')[0].lower())
+    # other modules use the POGOS layout, named from the parameter module
+    pmode = path_key.split('.')[0].lower()
     return general.resolve_directory(params, 'input', path_key, pmode)
 
 

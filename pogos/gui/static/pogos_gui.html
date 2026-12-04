@@ -85,7 +85,7 @@ XX_INFO_XX
 <div id="tab-demos" class="tabpage">
 <div class="tabdesc">Browse every registered demo by instrument mode and
 object. Start a setup directly from any row to preload its instrument,
-mode, flavours, and demo selection.</div>
+mode, and demo selection; choose the reduction flavours in Setup.</div>
 <div id="docs-demos-view" class="section-card">
 <div class="demo-catalog-filters">
 <div class="field"><label class="field-label" for="docs-demo-instrument">Instrument</label>
@@ -100,11 +100,15 @@ mode, flavours, and demo selection.</div>
 <input id="docs-demo-search" type="search"
        placeholder="Description, flavour, keyword, PID..."></div>
 </div>
-<div class="demo-catalog-summary muted small" id="docs-demo-count"></div>
+<div class="demo-catalog-summary muted small">
+<span id="docs-demo-count"></span>
+<button class="small" onclick="P.docs.loadDemoCatalog(true)">&#8635; Reload demos</button>
+</div>
 <div class="table-wrap">
 <table class="demo-catalog-table">
 <thead><tr><th>Object</th><th>Instrument</th><th>Mode</th><th>PID / Obs</th>
-<th>Flavours <span class="muted small">(RUN=true)</span></th><th>Actions</th></tr></thead>
+<th>Pre-extraction</th><th>Extraction</th><th>Post-extraction</th>
+<th>Actions</th></tr></thead>
 <tbody id="docs-demos-body"></tbody>
 </table>
 </div>
@@ -289,6 +293,8 @@ own project and required values.</div>
 <div class="input-group">
 <select id="edit-select" onchange="P.edit.loadSelected()"></select>
 <button onclick="P.edit.browse()">Browse disk...</button>
+<button class="yaml-filter-trigger" data-yaml-filter
+        onclick="P.yamlFilter.open()">Filter yaml files</button>
 <button onclick="P.edit.reload()">&#8635; Reload</button>
 </div>
 </div>
@@ -403,6 +409,8 @@ or as a Slurm batch job.</div>
 <div class="input-group">
 <select id="run-select" onchange="P.run.selected()"></select>
 <button onclick="P.run.browse()">Browse disk...</button>
+<button class="yaml-filter-trigger" data-yaml-filter
+        onclick="P.yamlFilter.open()">Filter yaml files</button>
 <button onclick="P.run.openInEdit()">Open in Edit</button>
 </div>
 </div>
@@ -536,6 +544,8 @@ and compare any two files side by side.</div>
 <div class="input-group">
 <select id="act-select" onchange="P.act.selected()"></select>
 <button onclick="P.act.browse()">Browse disk...</button>
+<button class="yaml-filter-trigger" data-yaml-filter
+        onclick="P.yamlFilter.open()">Filter yaml files</button>
 </div>
 </div>
 </div>

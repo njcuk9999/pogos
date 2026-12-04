@@ -49,14 +49,14 @@ CDict.add('YAML_FILE', value=None, dtype=str, source=__NAME__,
                  cmd_arg='yamlfile',
                  cmd_kwargs=dict(nargs='?', type=str, default=None,
                                  action='store'),
-          description='the absolute path and filename of the configuration file '
-                      '(yaml file) to create which '
-                      '(if not using a previous yaml file). '
-                      'This file will contain all parameters required to '
-                      'run POGOS. '
-                      '\n\nE.g. /users/albert/pogos-data/yaml/pogos_test.yaml'
-                      '\nE.g. /home/cook/pogos-data/yaml/pogos_test.yaml'
-                      '\nE.g. C:\\users\\bob\\pogos-data\\yamls\\pogos_test.yaml')
+          description='Configuration YAML file to create when not reusing an '
+                      'existing POGOS configuration.',
+          long_description=('Absolute path and filename of the configuration '
+                            'YAML created by setup, containing all parameters '
+                            'required to run POGOS. Examples: '
+                            '/users/albert/pogos-data/yaml/pogos_test.yaml, '
+                            '/home/cook/pogos-data/yaml/pogos_test.yaml, or '
+                            'C:\\users\\bob\\pogos-data\\yamls\\pogos_test.yaml.'))
 
 # Define data path
 CDict.add('DATA_PATH', value=None, dtype=str,
@@ -82,8 +82,9 @@ CDict.add('INSTRUMENTMODE', value=None, dtype=str, not_none=True,
           source=__NAME__, user=True, active=True,
           options=instrument_names,
           cmd_arg='instmode', group=cgroup,
-          description='instrument mode e.g. one of the following: {0}'
-                      ''.format('\n\t'.join(instrument_names)))
+          description='JWST instrument mode used to select the reduction tools.',
+          long_description=('Supported instrument modes:\n' +
+                            '\n'.join(instrument_names)))
 
 # Only used for copying
 CDict.add('DEMO_FILE', value=None, dtype=str, source=__NAME__, user=False,

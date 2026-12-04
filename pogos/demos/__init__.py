@@ -50,7 +50,8 @@ DEMOS[prism]['wd1856b.sub2048'] = prism_demo.BotsPrismDemo_WD1856b
 DEMOS[g395]['wasp39b.nrs1nrs2'] = g395_demo.BotsG395HDemo_WASP39b
 
 # JWST.MIRI.IMAGING demo
-DEMOS[miri_im]['miri.im.lhs1140'] = miri_demo.MiriImagingDemo_LHS1140
+DEMOS[miri_im]['miri.im.lhs1140_20240707'] = miri_demo.MiriImagingDemo_LHS1140_20240707
+DEMOS[miri_im]['miri.im.lhs1140_20261111'] = miri_demo.MiriImagingDemo_LHS1140_20261111
 
 
 

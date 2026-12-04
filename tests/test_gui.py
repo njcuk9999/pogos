@@ -51,6 +51,9 @@ RUN:
   SORBET:
     WLCA: true
     SLCA: false
+SOSSISSE:
+  GENERAL:
+    OBJECTNAME: Trappist 1b
 """
 
 
@@ -238,6 +241,24 @@ def test_apply_show_plots() -> None:
     assert params['SORBET.PLOTS.SHOW'] and len(logged) == 2
 
 
+def test_param_descriptions_fit_gui_contract() -> None:
+    """Loaded constants expose concise controls and expanded documentation."""
+    command = [sys.executable, '-m', 'pogos.gui.probe', 'params']
+    result = subprocess.run(command, check=True, capture_output=True, text=True)
+    line = [line for line in result.stdout.splitlines()
+            if line.startswith('POGOS_GUI_RESULT: ')][-1]
+    payload = json.loads(line.removeprefix('POGOS_GUI_RESULT: '))
+    params = payload['params']
+    assert len(params) > 400
+    for key, info in params.items():
+        assert info['description'].strip(), key
+        assert len(info['description']) <= 256, key
+        assert info['long_description'].strip(), key
+    file_info = params['SOSSISSE.GENERAL.FILES']
+    assert 'How to set' not in file_info['description']
+    assert 'How to set' in file_info['long_description']
+
+
 def test_demo_catalog_has_public_run_metadata() -> None:
     """The Docs catalog exposes supported demos without setup internals."""
     command = [sys.executable, '-m', 'pogos.gui.probe', 'demo-catalog']
@@ -246,7 +267,7 @@ def test_demo_catalog_has_public_run_metadata() -> None:
             if line.startswith('POGOS_GUI_RESULT: ')][-1]
     catalog = json.loads(line.removeprefix('POGOS_GUI_RESULT: '))
     demos = catalog['demos']
-    assert len(demos) == 9
+    assert len(demos) == 10
     demo = next(item for item in demos
                 if item['instrument'] == 'JWST.NIRSPEC.BOTS' and
                 item['mode'] == 'G395H' and item['object'] == 'WASP 39b')
@@ -258,6 +279,16 @@ def test_demo_catalog_has_public_run_metadata() -> None:
     assert demo['sources']
     assert not ({'key', 'project', 'id', 'instmode'} & set(demo))
     assert demo['description']
+    miri_demos = [item for item in demos
+                  if item['instrument'] == 'JWST.MIRI' and
+                  item['mode'] == 'IMAGING']
+    assert miri_demos
+    assert all('PRE_EUREKA' in item['flavours'] for item in miri_demos)
+    soss_demo = next(item for item in demos
+                     if item['instrument'] == 'JWST.NIRISS' and
+                     item['mode'] == 'SOSS' and
+                     item['object'] == 'Trappist 1b')
+    assert 'SORBET.SLCA' in soss_demo['flavours']
 
 
 def test_layout_summary_projects_plots(pogos_path: Path) -> None:
@@ -266,6 +297,7 @@ def test_layout_summary_projects_plots(pogos_path: Path) -> None:
     assert summary['pogos'] and summary['version'] == '0.0.042'
     assert summary['instmode'] == 'JWST.NIRISS.SOSS'
     assert summary['steps'] == ['SOSSISSE', 'SORBET.WLCA']
+    assert summary['object'] == 'Trappist 1b'
     projects = layout.list_projects(str(pogos_path))
     assert projects[0]['name'] == 'proj1'
     assert projects[0]['modules'] == ['sossisse']
@@ -276,6 +308,22 @@ def test_layout_summary_projects_plots(pogos_path: Path) -> None:
     assert dirs == ['plots', os.path.join('plots', 'sub')]
     stats = layout.project_stats(str(pogos_path), 'proj1')
     assert stats['nfiles'] == 2
+
+
+def test_yaml_filter_overlay_is_shared() -> None:
+    """Every yaml browser opens the common filter overlay controls."""
+    static = Path(gui_app.__file__).parent / 'static'
+    html = (static / 'pogos_gui.html').read_text()
+    script = (static / 'pogos_gui.js').read_text()
+    assert html.count('data-yaml-filter') == 3
+    assert all(selector in html for selector in
+               ['edit-select', 'run-select', 'act-select'])
+    assert 'P.yamlFilter.open()' in html
+    assert "title: 'Filter yaml files'" in script
+    assert 'P.yamlFilter.clear' in script
+    assert all(control in script for control in
+               ['yaml-filter-instrument', 'yaml-filter-mode',
+                'yaml-filter-object', 'yaml-filter-query'])
 
 
 def _request(method: str, route: str, body: dict = None) -> webapp.Request:

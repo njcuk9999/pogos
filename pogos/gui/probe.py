@@ -135,13 +135,27 @@ def probe_demo_catalog() -> Dict[str, Any]:
                     files=list(fileobj.files or []),
                     urls=list(fileobj.get_urls())))
             parts = instmode.split('.')
+            sections: Dict[str, List[Dict[str, Any]]] = dict()
+            step_defs = {step.name: step for step in definitions.RED_STEPS}
+            for flavour in flavours:
+                step = step_defs[flavour]
+                prefixes = list(step.sub_prefixes) or [step.parameter_prefix]
+                prefixes += list(step.shared_prefixes)
+                entries = []
+                for key, const in source_demo.cdict.storage.items():
+                    if not any(key == prefix or key.startswith(prefix + '.')
+                               for prefix in prefixes):
+                        continue
+                    entries.append(_const_entry(key, const))
+                sections[flavour] = entries
             out.append(dict(instrument='.'.join(parts[:-1]), mode=parts[-1],
                             object=demo.get_prop('object'),
                             title=demo.get_prop('title'),
                             description=demo.get_prop('description'),
                             keywords=list(demo.get_prop('keywords') or []),
-                            flavours=flavours, setup_key=demo_key,
-                            setup_selection=selection, observations=[
+                            flavours=flavours, sections=sections,
+                            setup_key=demo_key, setup_selection=selection,
+                            observations=[
                                 dict(pid=pid, obsnumber=obsnumber)
                                 for pid, obsnumber in sorted(observations)],
                             sources=sources))
@@ -421,6 +435,20 @@ def _jsonable(value: Any) -> Any:
     return str(value)
 
 
+def _const_entry(key: str, const: Any) -> Dict[str, Any]:
+    """
+    Describe one demo constant as a yaml add entry
+
+    :param key: str, the full yaml key
+    :param const: Const, the constant containing the demo value
+
+    :return: dict(key, value, description, dtype)
+    """
+    info = _const_info(const)
+    return dict(key=key, value=info['yaml'], description=info['description'],
+                dtype=info['dtype'])
+
+
 def _file_spec(const: Any) -> Dict[str, Any]:
     """
     Describe how a file constant (FileObjectConst) can be written in a yaml:
@@ -463,18 +491,16 @@ def _const_info(const: Any) -> Dict[str, Any]:
 
     :param const: Const, a constant of a ConstantsDict
 
-    :return: dict(description, short, kind, file, dtype, default, yaml,
-             options, user, filespec) - filespec describes file constants
-             (see _file_spec, None otherwise), yaml is the default as
-             written in a yaml file (e.g. the mapping of a file constant)
-             and short is the constant specific description (without the
-             generic usage text some classes add, e.g. FileObjectConst)
+    :return: dict(description, long_description, short, kind, file, dtype,
+             default, yaml, options, user, filespec) - description is the
+             concise control/YAML text; long_description is the expanded
+             hover and Docs text, falling back to description. ``short`` is
+             retained as a backward-compatible alias for description.
     """
-    # the constant specific part of the description (file constants add a
-    #   long generic usage text to their description)
-    short = const.__dict__.get('_description', None)
-    if not isinstance(short, str):
-        short = str(getattr(const, 'description', '') or '')
+    description = str(getattr(const, 'description', '') or '').strip()
+    long_description = str(getattr(const, 'long_description', '') or '')
+    if not long_description.strip():
+        long_description = description
     kind = type(const).__name__
     dtype = getattr(const, 'dtype', None)
     dtype = dtype.__name__ if isinstance(dtype, type) else (
@@ -491,9 +517,11 @@ def _const_info(const: Any) -> Dict[str, Any]:
         except Exception:
             yaml_default = default
     return dict(filespec=filespec,
-                description=str(getattr(const, 'description', '') or ''),
-                short=short.strip(), kind=kind,
+                description=description,
+                long_description=long_description,
+                short=description, kind=kind,
                 file=kind == 'FileObjectConst',
+                required=bool(getattr(const, 'not_none', False)),
                 dtype=dtype, default=default,
                 yaml=_jsonable(yaml_default),
                 options=None if options is None else [str(opt)
@@ -509,8 +537,9 @@ def probe_params() -> Dict[str, Any]:
     GLOBAL.DATA_PATH, RUN.SOSSISSE) and external constants prefixed with
     their namespace (e.g. SOSSISSE.INPUTS.OBJECTNAME).
 
-    :return: dict(params=dict(key -> dict(description, dtype, default,
-             options, user)), flavours=list (see probe_flavours))
+    :return: dict(params=dict(key -> dict(description, long_description,
+             dtype, default, options, user)), flavours=list (see
+             probe_flavours))
     """
     from pogos.constants.constants import CDict
     from pogos.core import startup
@@ -541,8 +570,10 @@ def probe_flavours() -> List[Dict[str, Any]]:
                                       prefixes=['GLOBAL', 'RUN'])]
     for step in definitions.RED_STEPS:
         own = list(step.sub_prefixes) or [step.parameter_prefix]
+        shared = list(step.shared_prefixes)
         out.append(dict(name=step.name, level=step.level.name,
-                        prefixes=own + list(step.shared_prefixes)))
+                        prefixes=own + shared, own_prefixes=own,
+                        shared_prefixes=shared))
     return out
 
 

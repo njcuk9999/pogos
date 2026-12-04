@@ -79,7 +79,7 @@ SORBET_CDict.add('SHOW', value=False, dtype=bool,
 # output(s) type of figure
 SORBET_CDict.add('FIGURE_TYPES', value=['png', 'pdf'], dtype=list, dtypei=str,
                  source=__NAME__, user=True, active=True, group=cgroup,
-                 description='output(s) type of figure')
+                 description='File formats written for SORBET figures, such as png and pdf.')
 
 # =============================================================================
 # Constants for SORBET white light curve transit analysis
@@ -109,19 +109,15 @@ SORBET_CDict.addc('INPUT_FILE', value='white_light_curve.fits', dtype=str,
 # Keep identifiers uncoerced so runtime validation can reject bools/floats.
 SORBET_CDict.add('TRACES', value=None, dtype=list,
                 source=__NAME__, user=True, active=True, group=cgroup,
-                description='User selection of traces to fit independently '
-                            'from INPUT_FILE: a nonempty list of unique '
-                            'positive integer identifiers, or None for one '
-                            'unlabelled light curve. Numbered FITS products '
-                            'require explicit selection. Each selected trace '
-                            'uses WLC_TABLE_<trace> and independent fitting '
-                            'parameters and output/plot locations. Legacy '
-                            'files with only a shared WLC_TABLE are '
-                            'supported: the same table is fitted separately '
-                            'for every selected trace. Applicability: SOSS '
-                            'diffraction orders 1,2; NIRSpec detectors 1,2; '
-                            'all others None/unlabelled or an explicit '
-                            'numbered product.')
+                description='Trace identifiers to fit independently from '
+                            'WLCA.INPUT_FILE; use None for one unlabelled curve.',
+                long_description=('A nonempty list of unique positive trace '
+                                  'identifiers, or None for one unlabelled '
+                                  'light curve. Numbered FITS products '
+                                  'require explicit selection; SOSS uses '
+                                  'orders 1 and 2 and NIRSpec uses detectors '
+                                  '1 and 2. Each trace receives independent '
+                                  'fit parameters and output locations.'))
 # Only the WLCA orchestration loop sets this single-fit runtime selector.
 SORBET_CDict.add('TRACE', value=None, dtype=int,
                 source=__NAME__, user=False, active=False, group=cgroup,
@@ -132,13 +128,13 @@ SORBET_CDict.add('TRACE', value=None, dtype=int,
 # Store independent fitted state for reuse by the matching spectral trace.
 SORBET_CDict.add('TRACE_FIT_PARAMS', value=None, dtype=dict,
                 source=__NAME__, user=False, active=False, group=cgroup,
-                description='Runtime-only mapping from trace identifier to '
-                            'an independent ParamDict containing the fitted '
-                            'WLCA configuration and output/plot locations. '
-                            'SLCA reuses the matching trace configuration '
-                            'without modifying the stored fit or other '
-                            'traces. Populated by WLCA; never user '
-                            'configuration.')
+                description='Runtime mapping of each trace to its fitted WLCA '
+                            'configuration.',
+                long_description=('Internal mapping from trace identifier to '
+                                  'an independent fitted ParamDict, including '
+                                  'output and plot locations. SLCA reuses its '
+                                  'matching entry without changing stored fits. '
+                                  'Populated by WLCA, not user configuration.'))
 # Output sub directory path for channel/bin (set internally)
 SORBET_CDict.add('OUTPUT_SUBPATH', value=None, dtype=str, source=__NAME__,
                 user=False, active=False, group=cgroup,
@@ -199,7 +195,8 @@ used internally to replace with the instrument name.
 
 SORBET_CDict.add('JULIET_PARAMETERS', value=None, dtype=list, dtypei=str,
                  source=__NAME__, user=True, active=True, group=cgroup,
-                 description=jps_desc)
+                 description='Transit parameter names passed to the juliet fit.',
+                 long_description=jps_desc)
 # Prior distributions
 jpd_desc = """
 Juliet prior distributions following the juliet docs.
@@ -247,7 +244,8 @@ where juilet_params and juliet_prior_dists are the lists used in juliet
 
 SORBET_CDict.add('JULIET_PRIOR_DISTS', value=None, dtype=dict, source=__NAME__,
                  user=True, active=True, group=cgroup,
-                 description=jpd_desc)
+                 description='Prior distribution selected for each juliet parameter.',
+                 long_description=jpd_desc)
 # Prior values
 jpv_desc = """
 Juliet prior hyperparameters following the juliet docs.
@@ -278,20 +276,19 @@ where juilet_params and juliet_prior_values are the lists used in juliet
 
 SORBET_CDict.add('JULIET_PRIOR_VALS', value=None, dtype=dict, source=__NAME__,
                 user=True, active=True, group=cgroup,
-                description=jpv_desc)
+                description='Prior values or bounds for each juliet parameter.',
+                long_description=jpv_desc)
 
 # Linear detrending
 SORBET_CDict.add('LINEAR_DETRENDING', value=None, dtype=str, source=__NAME__,
                  user=True, active=True, group=cgroup,
-                 description='Enable linear detrending of the flux. '
-                 '\nSet this value to "time" for temporal slope or '
-                 '\n\tprovide the path to a file with the variable to '
-                 '\n\tdetrend linearly in each column.'
-                 '\nIf using a file LINEAR_DETRENDING_TYPE should be set to '
-                 '\n\tthe type of file provided e.g. '
-                 '\n\tfile:fits, file:ecsv, file:csv, file:ascii'
-                 '\nNote the file should contain N columns, each column will '
-                 '\n\tbe used as a detrending variable.')
+                 description='Linear detrending source: time, a data file, '
+                             'or None to disable detrending.',
+                 long_description=('Use "time" for a temporal slope or provide '
+                                   'a file containing one detrending variable '
+                                   'per column. For file inputs, set '
+                                   'LINEAR_DETRENDING_TYPE to file:fits, '
+                                   'file:ecsv, file:csv, or file:ascii.'))
 # Linear detrending type
 SORBET_CDict.add('LINEAR_DETRENDING_TYPE', value='null', dtype=str,
                  options=['null', 'file:fits', 'file:ecsv', 'file:csv',
@@ -303,7 +300,7 @@ SORBET_CDict.add('LINEAR_DETRENDING_TYPE', value='null', dtype=str,
 # Sampling options
 SORBET_CDict.add('SAMPLING_OPTIONS', value='dynesty', dtype=str, source=__NAME__,
                 user=True, active=True, group=cgroup,
-                description='Sampling options in juliet')
+                description='Sampling backend and options passed to juliet.')
 
 # Outlier kernel size
 SORBET_CDict.add('OUTLIER_KERNEL_SIZE', value=None, dtype=int, source=__NAME__,
@@ -315,7 +312,7 @@ SORBET_CDict.add('OUTLIER_KERNEL_SIZE', value=None, dtype=int, source=__NAME__,
 # Debug parameter
 SORBET_CDict.add('DEBUG', value=False, dtype=bool, source=__NAME__,
                 user=True, active=True, group=cgroup,
-                description='Enable debugging')
+                description='Enable verbose WLCA debugging output.')
 
 # =============================================================================
 # Constants for SORBET spectral light curve transit analysis
@@ -348,17 +345,15 @@ SORBET_CDict.addc('INPUT_FILE', value=['spectroscopy_light_curves.fits'],
 # Pair explicit traces with files; None keeps one unnumbered input product.
 SORBET_CDict.add('TRACES', value=None, dtype=list,
                 source=__NAME__, user=True, active=True, group=cgroup,
-                description='User selection of spectral traces: a nonempty '
-                            'list of unique positive integer identifiers '
-                            'paired with INPUT_FILE, or None for one '
-                            'unlabelled input file. Repeat a combined '
-                            'filename once per selected trace. Numbered '
-                            'products require explicit selection; each trace '
-                            'reads its matching numbered extensions and '
-                            'reuses its fitted WLCA configuration when '
-                            'available. Applicability: SOSS diffraction '
-                            'orders 1,2; NIRSpec detectors 1,2; all others '
-                            'None/unlabelled or an explicit numbered product.')
+                description='Trace identifiers paired with SLCA input files; '
+                            'use None for one unlabelled product.',
+                long_description=('A nonempty list of unique positive trace '
+                                  'identifiers, or None for one unlabelled '
+                                  'file. Repeat a combined filename once per '
+                                  'trace. SOSS uses diffraction orders 1 and 2; '
+                                  'NIRSpec uses detectors 1 and 2. Each trace '
+                                  'reads its numbered extensions and reuses '
+                                  'the matching fitted WLCA configuration.'))
 # Output sub directory path for channel/bin (set internally)
 SORBET_CDict.add('OUTPUT_SUBPATH', value=None, dtype=str, source=__NAME__,
                 user=False, active=False, group=cgroup,
@@ -413,15 +408,18 @@ SORBET_CDict.add('BINNING_WAVEMAX', value=None, dtype=float, source=__NAME__,
 # Juliet parameters
 SORBET_CDict.add('JULIET_PARAMETERS', value=None, dtype=list, dtypei=str,
                  source=__NAME__, user=True, active=True, group=cgroup,
-                 description=jps_desc)
+                 description='Transit parameter names passed to the juliet fit.',
+                 long_description=jps_desc)
 # Prior distributions
 SORBET_CDict.add('JULIET_PRIOR_DISTS', value=None, dtype=dict, dtypei=str,
                  source=__NAME__, user=True, active=True, group=cgroup,
-                 description=jpd_desc)
+                 description='Prior distribution selected for each juliet parameter.',
+                 long_description=jpd_desc)
 # Prior values
 SORBET_CDict.add('JULIET_PRIOR_VALS', value=None, dtype=dict, source=__NAME__,
                  user=True, active=True, group=cgroup,
-                 description=jpv_desc)
+                 description='Prior values or bounds for each juliet parameter.',
+                 long_description=jpv_desc)
 
 # Linear detrending
 SORBET_CDict.add('LINEAR_DETRENDING', value=None, dtype=str, source=__NAME__,
@@ -434,7 +432,7 @@ SORBET_CDict.add('LINEAR_DETRENDING', value=None, dtype=str, source=__NAME__,
 # Sampling options
 SORBET_CDict.add('SAMPLING_OPTIONS', value='dynesty', dtype=str, source=__NAME__,
                 user=True, active=True, group=cgroup,
-                description='Sampling options in juliet')
+                description='Sampling backend and options passed to juliet.')
 
 # Outlier kernel size
 SORBET_CDict.add('OUTLIER_KERNEL_SIZE', value=None, dtype=int, source=__NAME__,
@@ -457,7 +455,7 @@ SORBET_CDict.add('ENABLE', value=False, dtype=bool, source=__NAME__,
 # Path to the ExoTiC-LD data directory
 SORBET_CDict.add('LD_LAW', value='kipping', dtype=str, source=__NAME__,
                 user=True, active=True, group=cgroup,
-                description='Select limb-darkening law')
+                description='ExoTiC-LD parameterization of the limb-darkening law.')
 # Path to the ExoTiC-LD data directory
 default_value = site.getsitepackages()[0] + '/exotic_ld/exotic-ld_data'
 SORBET_CDict.add('MODEL_PATH', value=default_value, dtype=str, source=__NAME__,
@@ -482,7 +480,7 @@ SORBET_CDict.add('STELLAR_LOGG', value=5.0, dtype=float, source=__NAME__,
 # Debug parameter
 SORBET_CDict.add('DEBUG', value=False, dtype=bool, source=__NAME__,
                  user=True, active=True, group=cgroup,
-                 description='Enable debugging')
+                 description='Enable verbose SLCA limb-darkening diagnostics.')
 
 # =============================================================================
 # Constants for SORBET tfit module
@@ -495,8 +493,9 @@ SORBET_CDict.add_group(group, description='Configs for SORBET.TFIT: '
 
 # Debug parameter
 SORBET_CDict.add('DEBUG', value=False, dtype=bool, source=__NAME__,
-                 user=True, active=True, description='Enable debugging',
-                 group=cgroup)
+                 user=True, active=True,
+                 description='Enable verbose SORBET TFIT diagnostics.',
+                 group=group)
 
 
 # =============================================================================
@@ -509,8 +508,8 @@ SORBET_CDict.add_group(group, description='Configs for SORBET.RV',
 
 # Debug parameter
 SORBET_CDict.add('DEBUG', value=False, dtype=bool, source=__NAME__,
-             user=True, active=True, group=cgroup,
-             description='Enable debugging')
+                 user=True, active=True, group=group,
+                 description='Enable verbose SORBET RV diagnostics.')
 
 
 # =============================================================================

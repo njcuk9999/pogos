@@ -200,6 +200,38 @@ def _enabled_steps(run: Any, prefix: str = '') -> List[str]:
     return steps
 
 
+def _yaml_value(values: Any, key: str) -> Any:
+    """
+    Find a nonempty value recursively in a parsed yaml
+
+    :param values: Any, the parsed yaml contents
+    :param key: str, the mapping key to find
+
+    :return: Any, the first matching value, otherwise None
+    """
+    if not isinstance(values, dict):
+        return None
+    if values.get(key):
+        return values[key]
+    for value in values.values():
+        match = _yaml_value(value, key)
+        if match:
+            return match
+    return None
+
+
+def _yaml_object(values: Any) -> Any:
+    """
+    Find the best object label exposed by a parsed yaml
+
+    :param values: Any, the parsed yaml contents
+
+    :return: Any, the object name or description, otherwise None
+    """
+    return _yaml_value(values, 'OBJECTNAME') or _yaml_value(values,
+                                                            'DESCRIPTION')
+
+
 def yaml_summary(yaml_path: str) -> Dict[str, Any]:
     """
     Summarise a POGOS yaml file (cached by modification time)
@@ -207,13 +239,14 @@ def yaml_summary(yaml_path: str) -> Dict[str, Any]:
     :param yaml_path: str, the yaml file
 
     :return: dict(path, name, pogos, version, date, instmode, project,
-             data_path, steps, description, mtime, size, error)
+             data_path, steps, object, mtime, size, error)
     """
     out: Dict[str, Any] = dict(path=yaml_path,
                                name=os.path.basename(yaml_path),
                                pogos=False, version=None, date=None,
                                instmode=None, project=None, data_path=None,
-                               steps=[], mtime=None, size=None, error=None)
+                               steps=[], object=None, mtime=None, size=None,
+                               error=None)
     try:
         info = os.stat(yaml_path)
     except OSError as error:
@@ -244,6 +277,7 @@ def yaml_summary(yaml_path: str) -> Dict[str, Any]:
                 out['project'] = global_section.get('PROJECT_NAME')
                 out['data_path'] = global_section.get('DATA_PATH')
             out['steps'] = _enabled_steps(values.get('RUN'))
+            out['object'] = _yaml_object(values)
     except (OSError, yaml.YAMLError) as error:
         out['error'] = '{0}: {1}'.format(type(error).__name__, error)
     _SUMMARY_CACHE[yaml_path] = ((info.st_mtime, info.st_size), dict(out))

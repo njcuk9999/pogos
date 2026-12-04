@@ -11,7 +11,10 @@ Created on 2026-06-17 10:35:00
 """
 import os
 import glob
+import shutil
+from typing import Any, Dict, Optional
 
+from aperocore.constants import custom_const_classes
 from aperocore.constants.param_functions import ParamDict
 from aperocore.core import drs_log
 from aperocore.core import drs_misc
@@ -100,8 +103,8 @@ def run_eureka_pre_extract(params: ParamDict) -> ParamDict:
     # get the event label and ecf_path + generate ecf_file
     progress.start_substep(eplan.EU_ECF)
     eventlabel = params['EUREKA.GENERAL.EVENTLABEL']
-    ecf_path = ecf.ecf_from_params(params.get('EUREKA.STAGE1'), stage=1)
-    _ = ecf.ecf_from_params(params.get('EUREKA.STAGE2'), stage=2)
+    ecf_path = ecf.ecf_from_params(params, stage=1)
+    _ = ecf.ecf_from_params(params, stage=2)
 
     # deal with test mode (return here)
     if params['EUREKA.GENERAL.TESTMODE']:
@@ -117,7 +120,7 @@ def run_eureka_pre_extract(params: ParamDict) -> ParamDict:
     progress.start_substep(eplan.EU_S2)
     meta = s2.calibrateJWST(eventlabel, ecf_path=ecf_path)
     # return the Stage 2 result (the input for the extraction step)
-    return _eureka_result(params, stage=2)
+    return _eureka_result(params, stage=2, output_dir=meta.outputdir)
 
 
 def run_eureka_extract(params: ParamDict, pre_inst=None) -> ParamDict:
@@ -137,27 +140,29 @@ def run_eureka_extract(params: ParamDict, pre_inst=None) -> ParamDict:
     # push the outputs from the pre-extraction step into the Stage 3 input
     #   directory (mirrors TSOVORE -> SOSSISSE/MIRIAM)
     progress.start_substep(eplan.EU_ROUTE)
-    pogos_general.route_step_inputs(params, pre_inst,
-                                    params.get('EUREKA.PATHS.IN_S3_PATH'))
+    input_dir = _eureka_stage_input_dir(params, stage=3)
+    pogos_general.route_step_inputs(params, pre_inst, input_dir)
     # -------------------------------------------------------------------------
     # get the event label and ecf_path + generate ecf_file
     progress.start_substep(eplan.EU_ECF)
     eventlabel = params['EUREKA.GENERAL.EVENTLABEL']
-    ecf_path = ecf.ecf_from_params(params.get('EUREKA.STAGE3'), stage=3)
+    ecf_path = ecf.ecf_from_params(params, stage=3)
 
     # deal with test mode (return here)
     if params['EUREKA.GENERAL.TESTMODE']:
         return _eureka_result(params, stage=3)
     # Resolve and validate routed Stage 3 inputs before Eureka loads them.
     progress.start_substep(eplan.EU_VALIDATE)
-    _validate_eureka_stage_inputs(params, stage=3)
+    allow_routed = _has_eureka_routable_files(pre_inst)
+    _validate_eureka_stage_inputs(params, stage=3,
+                                  allow_routed=allow_routed)
     # -------------------------------------------------------------------------
     # Run the Stage 3 steps from Eureka
     # -------------------------------------------------------------------------
     progress.start_substep(eplan.EU_S3)
     spec, meta = s3.reduce(eventlabel, ecf_path=ecf_path)
     # return the Stage 3 result (the input for the post-extraction step)
-    return _eureka_result(params, stage=3)
+    return _eureka_result(params, stage=3, output_dir=meta.outputdir)
 
 
 def run_eureka_post_extract(params: ParamDict, ext_inst=None) -> ParamDict:
@@ -184,13 +189,18 @@ def run_eureka_post_extract(params: ParamDict, ext_inst=None) -> ParamDict:
     # get the event label and ecf_path + generate ecf_file
     progress.start_substep(eplan.EU_ECF)
     eventlabel = params['EUREKA.GENERAL.EVENTLABEL']
-    ecf_path = ecf.ecf_from_params(params.get('EUREKA.STAGE4'), stage=4)
-    _ = ecf.ecf_from_params(params.get('EUREKA.STAGE5'), stage=5)
-    _ = ecf.ecf_from_params(params.get('EUREKA.STAGE6'), stage=6)
+    ecf_path = ecf.ecf_from_params(params, stage=4)
+    _ = ecf.ecf_from_params(params, stage=5)
+    _ = ecf.ecf_from_params(params, stage=6)
     # deal with test mode (return here)
     if params['EUREKA.GENERAL.TESTMODE']:
         return _eureka_result(params, stage=6, output_dir=
                               _eureka_stage_output_dir(params, stage=6))
+    # Resolve and validate routed Stage 4 inputs before Eureka loads them.
+    progress.start_substep(eplan.EU_VALIDATE)
+    allow_routed = _has_eureka_routable_files(ext_inst)
+    _validate_eureka_stage_inputs(params, stage=4,
+                                  allow_routed=allow_routed)
     # -------------------------------------------------------------------------
     # Run the Stage 4+5+6 steps from Eureka
     # -------------------------------------------------------------------------
@@ -201,23 +211,132 @@ def run_eureka_post_extract(params: ParamDict, ext_inst=None) -> ParamDict:
     progress.start_substep(eplan.EU_S6)
     meta, lc = s6.plot_spectra(eventlabel, ecf_path=ecf_path)
     # return the Stage 6 result
-    return _eureka_result(params, stage=6,
-                          output_dir=_eureka_stage_output_dir(params, stage=6))
+    return _eureka_result(params, stage=6, output_dir=meta.outputdir)
 
 
 # =============================================================================
 # Define worker function
 # =============================================================================
-def _validate_eureka_stage_inputs(params: ParamDict, stage: int):
-    """Discover and validate absolute FITS inputs for an Eureka stage."""
+def _eureka_input_files(params: ParamDict, stage: int) -> list:
+    """
+    Discover the files currently available in an Eureka stage input.
+
+    :param params: ParamDict, the parameter dictionary of constants
+    :param stage: int, the Eureka stage number
+    :return: list, absolute matching input file paths
+    """
+    input_dir = _eureka_stage_input_dir(params, stage)
+    if stage == 4:
+        patterns = ['*.h5', '*.fits']
+    else:
+        suffix = params[f'EUREKA.STAGE{stage}.suffix']
+        patterns = [f'*{suffix}*.fits']
+    files = []
+    for pattern in patterns:
+        files.extend(glob.glob(os.path.join(input_dir, pattern)))
+    return sorted(set(os.path.abspath(path) for path in files))
+
+
+def _has_eureka_routable_files(
+        instances: Optional[Dict[str, Any]]) -> bool:
+    """Return whether predecessor results expose files that can be routed."""
+    if not instances:
+        return False
+    for instance in instances.values():
+        _, files = pogos_general.step_output_files(instance)
+        if files:
+            return True
+    return False
+
+
+def _stage_declared_eureka_inputs(params: ParamDict, stage: int) -> list:
+    """
+    Stage declared local files and return their absolute paths.
+
+    The EUREKA.STAGE{n}.FILES values are POGOS data-management metadata and
+    are never passed directly to Eureka. Online files are normally already
+    linked into this directory by pogos.core.file_download.
+
+    :param params: ParamDict, the parameter dictionary of constants
+    :param stage: int, the Eureka stage number
+    :return: list, absolute staged file paths
+    """
+    key = f'EUREKA.STAGE{stage}.FILES'
+    value = params.get(key, None)
+    fileobj = custom_const_classes.get_fileobj(value)
+    if fileobj is not None:
+        declared = fileobj.files
+    elif isinstance(value, custom_const_classes.FileObject):
+        declared = value.files
+    elif isinstance(value, str):
+        declared = [value]
+    elif isinstance(value, (list, tuple)):
+        declared = list(value)
+    else:
+        declared = []
     input_dir = os.path.abspath(_eureka_stage_input_dir(params, stage))
-    suffix = params[f'EUREKA.STAGE{stage}.suffix']
-    pattern = os.path.join(input_dir, f'*{suffix}*.fits')
-    files = sorted(glob.glob(pattern))
-    if len(files) == 0:
-        emsg = f'No Eureka Stage {stage} input files found: {pattern}'
-        raise base.PogosException(emsg)
-    input_validation.check_input_data_headers(params, files)
+    os.makedirs(input_dir, exist_ok=True)
+    files = []
+    missing = []
+    for declared_file in declared:
+        source = os.path.expanduser(str(declared_file))
+        if os.path.isabs(source):
+            target = os.path.join(input_dir, os.path.basename(source))
+            if os.path.realpath(source) != os.path.realpath(target):
+                if not os.path.isfile(source):
+                    missing.append(source)
+                    continue
+                shutil.copy2(source, target)
+        else:
+            target = os.path.join(input_dir, source)
+        if os.path.isfile(target):
+            files.append(os.path.abspath(target))
+        else:
+            missing.append(target)
+    if missing:
+        emsg = 'Missing Eureka Stage {0} declared input file(s): {1}'
+        raise base.PogosException(emsg.format(stage, ', '.join(missing)))
+    return sorted(set(files))
+
+
+def _validate_eureka_stage_inputs(params: ParamDict, stage: int,
+                                 allow_routed: bool = False) -> None:
+    """
+    Validate files in an Eureka entry stage before Eureka starts.
+
+    Routed files take precedence when an earlier POGOS reduction level ran.
+    Otherwise POGOS requires EUREKA.STAGE{stage}.FILES to select local,
+    MAST, or POGOS-managed inputs explicitly.
+
+    :param params: ParamDict, the parameter dictionary of constants
+    :param stage: int, the Eureka stage number
+    :param allow_routed: bool, whether predecessor step outputs may be used
+    :return: None
+    """
+    files = _eureka_input_files(params, stage)
+    if allow_routed and files:
+        fits_files = [path for path in files if path.lower().endswith('.fits')]
+        if fits_files:
+            input_validation.check_input_data_headers(params, fits_files)
+        return
+    declared_files = _stage_declared_eureka_inputs(params, stage)
+    if not declared_files:
+        emsg = ('EUREKA.STAGE{0}.FILES must identify the POGOS-managed input '
+                'files when no earlier reduction level supplies Stage {0}.')
+        raise base.PogosException(emsg.format(stage))
+    expected_files = _eureka_input_files(params, stage)
+    missing = set(declared_files) - set(expected_files)
+    if missing:
+        suffix = 'HDF5/FITS' if stage == 4 else params[
+            f'EUREKA.STAGE{stage}.suffix']
+        emsg = ('Declared Eureka Stage {0} input file(s) do not match the '
+                'expected {1} inputs: {2}')
+        raise base.PogosException(emsg.format(stage, suffix,
+                                              ', '.join(sorted(missing))))
+    fits_files = [path for path in declared_files
+                  if path.lower().endswith('.fits')]
+    if fits_files:
+        input_validation.check_input_data_headers(params, fits_files)
 
 
 def _eureka_topdir(params: ParamDict) -> str:
@@ -250,7 +369,7 @@ def _eureka_stage_output_dir(params: ParamDict, stage: int) -> str:
 
 
 def _eureka_result(params: ParamDict, stage: int,
-                   output_dir: str = None) -> dict:
+                   output_dir: Optional[str] = None) -> dict:
     """
     Build a uniform POGOS step-result for a Eureka stage so the next reduction
     level can pick up its outputs (mirrors the TSOVORE/SOSSISSE instances).
@@ -263,8 +382,16 @@ def _eureka_result(params: ParamDict, stage: int,
     # get the output directory for this stage
     if output_dir is None:
         output_dir = _eureka_stage_output_dir(params, stage)
+    output_files = []
+    if output_dir is not None and os.path.isdir(output_dir):
+        output_files = sorted(glob.glob(os.path.join(output_dir, '*.fits')))
+        if stage == 3:
+            output_files = sorted(glob.glob(
+                os.path.join(output_dir, 'S3_*SpecData.h5')))
     # build and return the uniform step result
-    return pogos_general.make_step_result('eureka', output_dir, stage=stage)
+    return pogos_general.make_step_result('eureka', output_dir,
+                                          output_files=output_files,
+                                          stage=stage)
 
 
 def import_eureka(params: ParamDict):
@@ -291,7 +418,8 @@ def import_eureka(params: ParamDict):
         return params, None, None, None, None, None, None, None
 
 
-def make_eureka_dirs(params: ParamDict, stage: int = None):
+def make_eureka_dirs(params: ParamDict,
+                     stage: Optional[int] = None) -> None:
     # set the function name
     func_name = f'{__NAME__}.make_eureka_dirs()'
     # set basid prepare directory parameters
@@ -319,6 +447,16 @@ def make_eureka_dirs(params: ParamDict, stage: int = None):
             # set top path
             params.set(f'EUREKA.STAGE{_stage}.topdir', value=topdir,
                        source=func_name)
+    # Stages 4-6 use Eureka's relative inputdir/outputdir values. POGOS creates
+    # the corresponding directories without changing values written to ECFs.
+    for _stage in [4, 5, 6]:
+        if stage in [None, _stage]:
+            params.set(f'EUREKA.STAGE{_stage}.topdir', value=topdir,
+                       source=func_name)
+            input_dir = _eureka_stage_input_dir(params, _stage)
+            output_dir = _eureka_stage_output_dir(params, _stage)
+            os.makedirs(input_dir, exist_ok=True)
+            os.makedirs(output_dir, exist_ok=True)
     # push top dir into ecf path / ecf
     ecf_path = os.path.join(topdir, 'ecf')
     params.set('EUREKA.PATHS.ECF_PATH', value=ecf_path, source=func_name)

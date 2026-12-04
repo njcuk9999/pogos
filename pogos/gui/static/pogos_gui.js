@@ -132,6 +132,8 @@ P.refreshAll = function () {
 };
 
 /* ---- yaml lists (Edit / Run / Actions selects) -------------------------- */
+P.yamlFilter = {instrument: '', mode: '', object: '', query: ''};
+
 P.loadYamls = function () {
     return GUI.get('api/pogos/yamls').then(function (data) {
         P.yamls = data.yamls;
@@ -149,26 +151,199 @@ P.summaryOf = function (path) {
     return null;
 };
 
+P.yamlModeInfo = function (summary) {
+    var instmode = summary.instmode || '';
+    var instruments = (P.setup.choices || {}).instruments || [];
+    for (var ii = 0; ii < instruments.length; ii++) {
+        var instrument = instruments[ii];
+        for (var mi = 0; mi < instrument.modes.length; mi++) {
+            var mode = instrument.modes[mi];
+            if (mode.name === instmode) {
+                return {instrument: instrument.name, mode: mode.label,
+                        value: mode.name};
+            }
+        }
+    }
+    var parts = instmode.split('.');
+    return {instrument: parts.slice(0, 2).join('.'),
+            mode: parts.slice(2).join('.'), value: instmode};
+};
+
+P.yamlFilterActive = function () {
+    return ['instrument', 'mode', 'object', 'query'].some(function (key) {
+        return !!P.yamlFilter[key];
+    });
+};
+
+P.yamlMatchesFilter = function (summary) {
+    var filters = P.yamlFilter;
+    var modeInfo = P.yamlModeInfo(summary);
+    var haystack = [summary.name, summary.path, summary.instmode,
+                    summary.project, summary.object,
+                    (summary.steps || []).join(' ')].join(' ').toLowerCase();
+    var objectName = String(summary.object || summary.project || '')
+        .toLowerCase();
+    return (!filters.instrument ||
+            modeInfo.instrument === filters.instrument) &&
+        (!filters.mode || modeInfo.value === filters.mode) &&
+        (!filters.object || objectName.indexOf(
+            filters.object.toLowerCase()) >= 0) &&
+        (!filters.query || haystack.indexOf(filters.query.toLowerCase()) >= 0);
+};
+
+P.filteredYamls = function (items) {
+    return items.filter(P.yamlMatchesFilter);
+};
+
+P.updateYamlFilterButtons = function () {
+    var total = P.yamls.length + P.extraYamls.length;
+    var shown = P.filteredYamls(P.yamls.concat(P.extraYamls)).length;
+    var active = P.yamlFilterActive();
+    document.querySelectorAll('[data-yaml-filter]').forEach(function (button) {
+        button.classList.toggle('active', active);
+        button.textContent = active ? 'Filter yaml files (' + shown + '/' +
+            total + ')' : 'Filter yaml files';
+    });
+};
+
 P.fillYamlSelect = function (id) {
     var select = P.$(id);
     var current = select.value || GUI.recall('yaml-' + id, '');
-    var html = '<option value="">-- choose a yaml (' + P.yamls.length +
-        ' in yamls/) --</option>';
-    P.yamls.forEach(function (y) {
+    var yamls = P.filteredYamls(P.yamls);
+    var extra = P.filteredYamls(P.extraYamls);
+    var count = P.yamlFilterActive() ? yamls.length + ' of ' +
+        P.yamls.length + ' match' : P.yamls.length + ' in yamls/';
+    var html = '<option value="">-- choose a yaml (' + count +
+        ') --</option>';
+    yamls.forEach(function (y) {
         html += '<option value="' + GUI.esc(y.path) + '">' + GUI.esc(y.name) +
             (y.instmode ? '  [' + GUI.esc(y.instmode) + ']' : '') +
-            (y.project ? '  ' + GUI.esc(y.project) : '') + '</option>';
+            (y.object ? '  ' + GUI.esc(y.object) :
+                (y.project ? '  ' + GUI.esc(y.project) : '')) + '</option>';
     });
-    if (P.extraYamls.length) {
+    if (extra.length) {
         html += '<optgroup label="Other files">';
-        P.extraYamls.forEach(function (y) {
+        extra.forEach(function (y) {
             html += '<option value="' + GUI.esc(y.path) + '">' +
                 GUI.esc(y.path) + '</option>';
         });
         html += '</optgroup>';
     }
     select.innerHTML = html;
-    if (current && P.summaryOf(current)) { select.value = current; }
+    var summary = current ? P.summaryOf(current) : null;
+    if (summary && P.yamlMatchesFilter(summary)) { select.value = current; }
+    P.updateYamlFilterButtons();
+};
+
+P.yamlFilter.unique = function (items) {
+    return items.filter(function (value, index, values) {
+        return value && values.indexOf(value) === index;
+    }).sort();
+};
+
+P.yamlFilter.renderControls = function () {
+    var all = P.yamls.concat(P.extraYamls);
+    var instruments = P.yamlFilter.unique(all.map(function (summary) {
+        return P.yamlModeInfo(summary).instrument;
+    }));
+    var modeItems = all.map(function (summary) {
+        return P.yamlModeInfo(summary);
+    }).filter(function (item) {
+        return item.value && (!P.yamlFilter.instrument ||
+            item.instrument === P.yamlFilter.instrument);
+    });
+    var modes = P.yamlFilter.unique(modeItems.map(function (item) {
+        return item.value;
+    }));
+    P.$('yaml-filter-instrument').innerHTML =
+        '<option value="">All instruments</option>' +
+        instruments.map(function (value) {
+            return '<option value="' + GUI.esc(value) + '">' +
+                GUI.esc(value) + '</option>';
+        }).join('');
+    P.$('yaml-filter-instrument').value = P.yamlFilter.instrument;
+    P.$('yaml-filter-mode').innerHTML = '<option value="">All modes</option>' +
+        modes.map(function (value) {
+            var info = modeItems.filter(function (item) {
+                return item.value === value;
+            })[0];
+            return '<option value="' + GUI.esc(value) + '">' +
+                GUI.esc(info.mode) + '</option>';
+        }).join('');
+    if (modes.indexOf(P.yamlFilter.mode) < 0) { P.yamlFilter.mode = ''; }
+    P.$('yaml-filter-mode').value = P.yamlFilter.mode;
+    var objects = P.yamlFilter.unique(all.map(function (summary) {
+        return summary.object;
+    }));
+    P.$('yaml-filter-objects').innerHTML = objects.map(function (value) {
+        return '<option value="' + GUI.esc(value) + '"></option>';
+    }).join('');
+};
+
+P.yamlFilter.renderCount = function () {
+    var all = P.yamls.concat(P.extraYamls);
+    var count = P.filteredYamls(all).length;
+    P.$('yaml-filter-count').textContent = count + ' of ' + all.length +
+        ' yaml file(s) match';
+};
+
+P.yamlFilter.apply = function () {
+    P.yamlFilter.instrument = P.$('yaml-filter-instrument').value;
+    P.yamlFilter.mode = P.$('yaml-filter-mode').value;
+    P.yamlFilter.object = P.$('yaml-filter-object').value.trim();
+    P.yamlFilter.query = P.$('yaml-filter-query').value.trim();
+    ['edit-select', 'run-select', 'act-select'].forEach(P.fillYamlSelect);
+    P.yamlFilter.renderCount();
+};
+
+P.yamlFilter.clear = function () {
+    P.yamlFilter.instrument = '';
+    P.yamlFilter.mode = '';
+    P.yamlFilter.object = '';
+    P.yamlFilter.query = '';
+    P.$('yaml-filter-object').value = '';
+    P.$('yaml-filter-query').value = '';
+    P.yamlFilter.renderControls();
+    P.yamlFilter.apply();
+};
+
+P.yamlFilter.open = function () {
+    var body = '<div class="yaml-filter-grid">' +
+        '<div class="field"><label class="field-label" ' +
+        'for="yaml-filter-instrument">Instrument</label>' +
+        '<select id="yaml-filter-instrument"></select></div>' +
+        '<div class="field"><label class="field-label" ' +
+        'for="yaml-filter-mode">Mode</label>' +
+        '<select id="yaml-filter-mode"></select></div>' +
+        '<div class="field wide"><label class="field-label" ' +
+        'for="yaml-filter-object">Object</label>' +
+        '<input id="yaml-filter-object" type="search" ' +
+        'list="yaml-filter-objects" placeholder="Search or choose an ' +
+        'object"><datalist id="yaml-filter-objects"></datalist></div>' +
+        '<div class="field wide"><label class="field-label" ' +
+        'for="yaml-filter-query">Search</label>' +
+        '<input id="yaml-filter-query" type="search" placeholder="File ' +
+        'name, project, description, step..."></div></div>' +
+        '<div id="yaml-filter-count" class="yaml-filter-count muted ' +
+        'small"></div>';
+    GUI.dialog({id: 'yaml-filter-dialog', title: 'Filter yaml files',
+                narrow: true, body: body,
+                buttons: [{label: 'Clear filters',
+                           onclick: P.yamlFilter.clear},
+                          {label: 'Done', cls: 'primary'}]});
+    P.yamlFilter.renderControls();
+    P.$('yaml-filter-object').value = P.yamlFilter.object;
+    P.$('yaml-filter-query').value = P.yamlFilter.query;
+    P.$('yaml-filter-instrument').onchange = function () {
+        P.yamlFilter.instrument = this.value;
+        P.yamlFilter.mode = '';
+        P.yamlFilter.renderControls();
+        P.yamlFilter.apply();
+    };
+    P.$('yaml-filter-mode').onchange = P.yamlFilter.apply;
+    P.$('yaml-filter-object').oninput = P.debounce(P.yamlFilter.apply, 120);
+    P.$('yaml-filter-query').oninput = P.debounce(P.yamlFilter.apply, 120);
+    P.yamlFilter.renderCount();
 };
 
 P.browseYaml = function (selectId) {
@@ -224,6 +399,12 @@ P.paramMeta = function (info) {
     return parts.join('  |  ');
 };
 
+P.paramDescription = function (info, full) {
+    if (!info) { return ''; }
+    if (full) { return info.long_description || info.description || ''; }
+    return info.description || info.short || '';
+};
+
 P.tipEl = null;
 // tool tips show at most this many characters of a description
 P.TIP_MAX = 420;
@@ -238,10 +419,10 @@ P.showTip = function (el, ev) {
         P.tipEl.className = 'param-tip';
         document.body.appendChild(P.tipEl);
     }
-    // long descriptions are cut: the full text is on the Docs tab
-    var text = info ? (info.short || info.description) : '';
-    var cut = text.length > P.TIP_MAX || (info && info.short &&
-                                         info.short !== info.description);
+    // expanded descriptions are cut: the full text is on the Docs tab
+    var text = P.paramDescription(info, true);
+    var cut = text.length > P.TIP_MAX || (info && info.long_description &&
+                             info.long_description !== info.description);
     if (text.length > P.TIP_MAX) {
         text = text.slice(0, P.TIP_MAX).replace(/\s+\S*$/, '') + ' ...';
     } else if (cut) { text += ' ...'; }
@@ -371,11 +552,9 @@ P.setup.fromDemo = function (demo) {
     P.setup.renderInstruments(instrument.number);
     P.setup.renderModes(fullMode);
     mode.levels.forEach(function (level, lit) {
-        var selected = demo.setup_selection[level.name] || [];
         document.querySelectorAll('input[name="setup-level-' + lit + '"]')
             .forEach(function (input) {
-                input.checked = input.value ? selected.indexOf(input.value) >= 0 :
-                    selected.length === 0;
+                input.checked = !input.value;
             });
         P.setup.markChoices('setup-level-' + lit + '-grid');
     });
@@ -1225,15 +1404,15 @@ P.edit.rowHtml = function (node, label, choices, noHelp, helpText) {
     //    helpText: help to show instead of the constant description)
     var key = node.path.join('.');
     var info = P.params[key];
-    var help = helpText || (noHelp ? '' : (info ? (info.short ||
-                                           info.description) : node.comment));
+    var help = helpText || (noHelp ? '' : (info ? P.paramDescription(info) :
+                                           node.comment));
     var changed = P.edit.isChanged(node);
     return '<div class="yf-row' + (changed ? ' changed' : '') +
         (P.edit.guidedKeys[key] ? ' guided' : '') +
         '" data-row="' + node.line + '"><div class="yf-key" data-param="' +
         GUI.esc(key) + '" data-doc="' + GUI.esc(key) + '">' +
-        GUI.esc(label || node.key) + (info && !info.file ?
-        P.edit.removeHtml(key) : '') + '<span class="yf-path">' +
+        GUI.esc(label || node.key) + (info && info.file ? '' :
+        P.edit.removeHtml(key)) + '<span class="yf-path">' +
         GUI.esc(node.path.slice(0, -1).join('.')) + ' &middot; line ' +
         (node.line + 1) + '</span></div><div class="yf-value">' +
         P.edit.inputHtml(node, choices) + P.helpHtml(key, help) +
@@ -1356,7 +1535,7 @@ P.edit.fileHtml = function (node, children) {
         GUI.esc(P.FILE_SOURCE_LABELS[source] || '') + '</span><span ' +
         'class="yf-path">' + GUI.esc(node.path.slice(0, -1).join('.')) +
         ' &middot; line ' + (node.line + 1) + '</span></div>' +
-        P.helpHtml(key, info ? (info.short || info.description) : '') +
+        P.helpHtml(key, P.paramDescription(info)) +
         (missing.length ? '<div class="notice warn small yf-file-note">' +
          'Not set for source ' + GUI.esc(source) + ': <code>' +
          missing.map(GUI.esc).join('</code>, <code>') + '</code> <button ' +
@@ -1522,7 +1701,7 @@ P.edit.renderForm = function () {
             var key = node.path.join('.');
             if (!flat) { closeGroups(key); }
             var info = P.params[key];
-            var help = info ? (info.short || info.description) : node.comment;
+            var help = info ? P.paramDescription(info) : node.comment;
             // a file constant takes its sub keys with it
             if (info && info.file) {
                 var children = [];
@@ -1554,7 +1733,8 @@ P.edit.renderForm = function () {
                     '<summary class="yf-group" data-param="' + GUI.esc(key) +
                     '">' + GUI.esc(node.path.slice(1).join('.')) +
                     (node.section ? ' <span class="yf-group-desc">- ' +
-                     GUI.esc(node.section) + '</span>' : '') + '</summary>' +
+                     GUI.esc(node.section) + '</span>' : '') +
+                    P.edit.removeHtml(key) + '</summary>' +
                     '<div class="yf-group-body">';
                 groups.push(key);
                 ngroups++;
@@ -1578,7 +1758,8 @@ P.edit.renderForm = function () {
             GUI.esc(name) + '">' + GUI.esc(name) + ' <span ' +
             'class="yf-count">' + (sec.node.section ? GUI.esc(
                 sec.node.section) + ' &middot; ' : '') + nparams +
-            ' parameter(s)</span></summary>' + (sec.node.kind === 'map' ?
+            ' parameter(s)</span>' + P.edit.removeHtml(name) +
+            '</summary>' + (sec.node.kind === 'map' ?
             rows : P.edit.rowHtml(sec.node)) + '</details>';
     });
     holder.innerHTML = html || '<p class="muted">No parameters match.</p>';
@@ -1732,7 +1913,7 @@ P.edit.addDialog = function () {
             var out = {};
             Object.keys(P.params).forEach(function (key) {
                 var info = P.params[key];
-                out[key] = {description: info.short || info.description,
+                out[key] = {description: P.paramDescription(info),
                             dtype: info.file ? 'file' : info.dtype,
                             advanced: !info.user,
                             value: P.edit.yamlDefault(info)};
@@ -1749,7 +1930,7 @@ P.edit.addParams = function (keys) {
     var entries = keys.map(function (key) {
         var info = P.params[key] || {};
         return {key: key, value: P.edit.yamlDefault(info),
-                description: info.short || info.description || '',
+                description: P.paramDescription(info),
                 dtype: info.dtype || null};
     });
     if (P.edit.view === 'raw') { P.edit.text = P.$('edit-raw').value; }
@@ -1776,11 +1957,52 @@ P.edit.addParams = function (keys) {
 
 // ---- remove a parameter (back to its default) ----
 P.edit.removeHtml = function (key) {
-    // the "remove" button of a known constant
-    if (!P.edit.path || !P.params[key]) { return ''; }
+    // every yaml key and section can be removed, including unknown ones
+    if (!P.edit.path) { return ''; }
     return '<button type="button" class="yf-remove" data-remove="' +
-        GUI.esc(key) + '" title="Remove ' + GUI.esc(key) + ' from the ' +
-        'yaml (use the default value)">&#10005;</button>';
+        GUI.esc(key) + '" title="Remove ' + GUI.esc(key) +
+        ' and its contents from the yaml">&#10005;</button>';
+};
+
+P.edit.removalWarnings = function (key) {
+    var nodes = ((P.edit.outline || {}).nodes || []);
+    var node = nodes.filter(function (n) {
+        return n.path.join('.') === key; })[0];
+    var warnings = [];
+    var descendants = nodes.filter(function (n) {
+        var path = n.path.join('.');
+        return path === key || path.indexOf(key + '.') === 0;
+    });
+    var required = descendants.filter(function (n) {
+        var path = n.path.join('.');
+        var info = P.params[path];
+        var copied = P.copyRequirements.some(function (entry) {
+            return entry.key === path;
+        });
+        return (info && info.required) || copied;
+    });
+    if (required.length) {
+        warnings.push('This removes required constant(s): <code>' +
+                      required.map(function (n) {
+                          return GUI.esc(n.path.join('.')); }).join('</code>, ' +
+                      '<code>') + '</code>.');
+    }
+    if (node && node.kind === 'map') {
+        (P.docs.flavours || []).forEach(function (flavour) {
+            if (String(P.edit.valueFor('RUN.' + flavour.name))
+                .toLowerCase() !== 'true') { return; }
+            var prefixes = flavour.own_prefixes || flavour.prefixes || [];
+            var active = prefixes.some(function (prefix) {
+                return prefix === key || prefix.indexOf(key + '.') === 0 ||
+                    key.indexOf(prefix + '.') === 0;
+            });
+            if (active) {
+                warnings.push('<code>RUN.' + GUI.esc(flavour.name) +
+                              '</code> is true, so this section is active.');
+            }
+        });
+    }
+    return warnings;
 };
 
 P.edit.removeParam = function (key) {
@@ -1791,10 +2013,18 @@ P.edit.removeParam = function (key) {
         return n.path.join('.') === key; })[0];
     var current = '';
     if (node && node.kind !== 'map') { current = P.edit.nodeValue(node); }
-    GUI.confirmRemove({key: key, file: GUI.basename(P.edit.path),
-                       known: !!P.params[key], current: current,
-                       value: info.default, defaultLabel: 'POGOS default'})
-        .then(function (ok) {
+    var warnings = P.edit.removalWarnings(key);
+    var warning = warnings.length ? GUI.confirm('Warning: remove in-use data',
+        '<p>Remove <code>' + GUI.esc(key) + '</code> anyway?</p><div ' +
+        'class="notice warn">' + warnings.join('<br>') + '</div>',
+        'Continue') : Promise.resolve(true);
+    warning.then(function (allowed) {
+        if (!allowed) { return false; }
+        return GUI.confirmRemove({key: key, file: GUI.basename(P.edit.path),
+                                  known: !!P.params[key], current: current,
+                                  value: info.default,
+                                  defaultLabel: 'POGOS default'});
+    }).then(function (ok) {
             if (!ok) { return; }
             if (P.edit.view === 'raw') { P.edit.text = P.$('edit-raw').value; }
             return P.edit.currentText().then(function (text) {
@@ -5208,8 +5438,8 @@ P.docs.matches = function () {
     P.docs.flavourKeys(P.$('docs-flavour').value).forEach(function (key) {
         var info = P.params[key];
         if (filesOnly && !info.file) { return; }
-        if (filter && (key + ' ' + info.description).toLowerCase()
-            .indexOf(filter) < 0) { return; }
+        if (filter && (key + ' ' + P.paramDescription(info, true))
+            .toLowerCase().indexOf(filter) < 0) { return; }
         (groups[P.docs.group(key)] = groups[P.docs.group(key)] || [])
             .push(key);
     });
@@ -5278,7 +5508,7 @@ P.docs.constHtml = function (key, level) {
         (info.user ? '<span class="pill ok">user setting</span>' : '') +
         '</div><div class="yf-meta" style="margin:8px 0">' +
         GUI.esc(P.paramMeta(info)) + '</div><pre class="doc-text">' +
-        GUI.esc(info.description) + '</pre>';
+        GUI.esc(P.paramDescription(info, true)) + '</pre>';
 };
 
 P.docs.renderGroup = function (group) {
@@ -5395,14 +5625,17 @@ P.docs.openDemos = function () {
     GUI.setTab('demos');
 };
 
-P.docs.loadDemoCatalog = function () {
-    if (P.docs.demoCatalog || P.docs.demoLoading) { return; }
+P.docs.loadDemoCatalog = function (refresh) {
+    if (P.docs.demoLoading) { return; }
+    if (P.docs.demoCatalog && !refresh) { return; }
     P.docs.demoLoading = true;
-    P.$('docs-demos-body').innerHTML = '<tr><td colspan="6" ' +
+    P.docs.demoCatalog = null;
+    P.$('docs-demos-body').innerHTML = '<tr><td colspan="8" ' +
         'class="muted">Loading available demos...</td></tr>';
     var choices = P.setup.choices ? Promise.resolve(P.setup.choices) :
         GUI.get('api/pogos/setup_choices');
-    Promise.all([GUI.get('api/pogos/demo_catalog'), choices])
+    Promise.all([GUI.get('api/pogos/demo_catalog',
+                         refresh ? {refresh: '1'} : {}), choices])
         .then(function (results) {
             P.docs.demoLoading = false;
             P.docs.demoCatalog = results[0].demos || [];
@@ -5411,7 +5644,7 @@ P.docs.loadDemoCatalog = function () {
             P.docs.renderDemoCatalog();
         }).catch(function (err) {
         P.docs.demoLoading = false;
-        P.$('docs-demos-body').innerHTML = '<tr><td colspan="6">' +
+        P.$('docs-demos-body').innerHTML = '<tr><td colspan="8">' +
             '<div class="notice bad">' + GUI.esc(err.message) +
             '</div></td></tr>';
     });
@@ -5513,18 +5746,28 @@ P.docs.renderDemoCatalog = function () {
     P.$('docs-demos-body').innerHTML = shown.map(function (entry) {
         var demo = entry.demo;
         var open = !!P.docs.demoOpen[entry.index];
+        var levelFlavours = function (level, kind) {
+            var selection = demo.setup_selection || {};
+            var items = (selection[level] || []);
+            return items.map(function (flavour) {
+                return '<span class="pill demo-level-pill demo-level-' + kind +
+                    '">' + GUI.esc(flavour) + '</span>';
+            }).join(' ') || '<span class="muted">-</span>';
+        };
         var observations = (demo.observations || []).map(function (obs) {
             return '<code>' + obs.pid + ' / ' + obs.obsnumber + '</code>';
         }).join('<br>') || '<span class="muted">-</span>';
-        var flavours = (demo.flavours || []).map(function (flavour) {
-            return '<span class="pill ok">' + GUI.esc(flavour) + '</span>';
-        }).join(' ') || '<span class="muted">-</span>';
         var row = '<tr class="demo-catalog-row"><td><strong>' +
             GUI.esc(demo.object) + '</strong><div class="muted small">' +
             GUI.esc(demo.description || '') + '</div></td><td class="mono">' +
-            GUI.esc(demo.instrument) + '</td><td><span class="pill run">' +
-            GUI.esc(demo.mode) + '</span></td><td>' + observations +
-            '</td><td><div class="demo-flavours">' + flavours + '</div></td>' +
+            GUI.esc(demo.instrument) + '</td><td class="mono">' +
+            GUI.esc(demo.mode) + '</td><td>' + observations +
+            '</td><td><div class="demo-flavours">' +
+            levelFlavours('Pre-extraction', 'pre') + '</div></td>' +
+            '<td><div class="demo-flavours">' +
+            levelFlavours('Extraction', 'extract') + '</div></td>' +
+            '<td><div class="demo-flavours">' +
+            levelFlavours('Post-extraction', 'post') + '</div></td>' +
             '<td class="demo-expand-cell"><div class="demo-row-actions">' +
             '<button class="primary small" data-demo-setup="' + entry.index +
             '">Setup POGOS</button><button class="demo-expand small" ' +
@@ -5533,7 +5776,7 @@ P.docs.renderDemoCatalog = function () {
             'aria-expanded="' + open + '">' + (open ? '&minus;' : '+') +
             '</button></div></td></tr>';
         if (open) {
-            row += '<tr class="demo-detail-row"><td colspan="6"><div ' +
+            row += '<tr class="demo-detail-row"><td colspan="8"><div ' +
                 'class="demo-detail-head">Input files and sources</div>' +
                 ((demo.sources || []).map(P.docs.demoSourceHtml).join('') ||
                  '<div class="muted">No input source metadata.</div>') +
@@ -5546,7 +5789,7 @@ P.docs.renderDemoCatalog = function () {
         var text = selection && !object && !query ?
             'No demos are currently available for ' + selection + '.' :
             'No demos match these filters.';
-        P.$('docs-demos-body').innerHTML = '<tr><td colspan="6" ' +
+        P.$('docs-demos-body').innerHTML = '<tr><td colspan="8" ' +
             'class="muted">' + GUI.esc(text) + '</td></tr>';
     }
     P.$('docs-demos-body').querySelectorAll('[data-demo-index]')

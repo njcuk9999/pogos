@@ -18,6 +18,7 @@ from aperocore.constants.param_functions import ParamDict
 from aperocore.core import drs_log
 from aperocore.core import drs_misc
 from pogos.core import base
+from pogos.core import general as pogos_general
 from pogos.tsovore.instruments import default as ts_default
 
 try:
@@ -91,19 +92,23 @@ def run_sossisse_module(params: ParamDict, pre_inst: Dict[str, Any]):
     # ----------------------------------------------------------------------
     if tsovore_inst is not None:
         sparams = tsovore_input(params, tsovore_inst)
-        # ---------------------------------------------------------------------
-        # SOSSISSE requires raw data to be copied to a specific location
-        # check here if that exists and if not prompt the user
+    else:
+        raw_path = sparams.rget('PATHS.RAWPATH', required=True)
+        routed_files = pogos_general.route_step_inputs(params, pre_inst,
+                                                       raw_path)
+        if routed_files:
+            sparams['GENERAL.FILES'] = [os.path.basename(path)
+                                        for path in routed_files]
+    # -------------------------------------------------------------------------
+    # SOSSISSE requires raw data to be copied to a specific location.
+    if tsovore_inst is not None or routed_files:
         spath = sparams.rget('PATHS.RAWPATH', required=True)
-        # deal with SOSSISSE raw data path not existing
         if not os.path.exists(spath):
             msg = ('\n\nSOSSISSE requires raw data to be in a '
                    'specific location:\n   {0}\n'
                    'Please copy the raw data to this location and re-run.\n'
                    'Skipping SOSSISSE run.')
-            # create path if not there
             os.makedirs(spath, exist_ok=True)
-            # return an error
             raise SossisseFileException(msg.format(spath))
     # -------------------------------------------------------------------------
     # run the sossisse recipe (SOSSISSE marks its own steps for the Status
