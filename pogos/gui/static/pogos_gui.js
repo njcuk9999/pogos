@@ -1758,8 +1758,9 @@ P.edit.renderForm = function () {
             GUI.esc(name) + '">' + GUI.esc(name) + ' <span ' +
             'class="yf-count">' + (sec.node.section ? GUI.esc(
                 sec.node.section) + ' &middot; ' : '') + nparams +
-            ' parameter(s)</span>' + P.edit.removeHtml(name) +
-            '</summary>' + (sec.node.kind === 'map' ?
+            ' parameter(s)</span>' + (sec.node.kind === 'map' ?
+            P.edit.removeHtml(name) : '') + '</summary>' +
+            (sec.node.kind === 'map' ?
             rows : P.edit.rowHtml(sec.node)) + '</details>';
     });
     holder.innerHTML = html || '<p class="muted">No parameters match.</p>';
@@ -1851,6 +1852,7 @@ P.edit.fieldChanged = function (input) {
     var node = P.edit.outline.nodes.filter(function (n) {
         return n.line === line; })[0];
     if (!node) { return; }
+    var key = node.path.join('.');
     var original = node.kind === 'list' ? node.items.join('\n') : node.value;
     var value = input.value;
     if (input.tagName === 'SELECT' && node.kind === 'scalar' &&
@@ -1871,6 +1873,11 @@ P.edit.fieldChanged = function (input) {
     var row = input.closest('.yf-row');
     if (row) { row.classList.toggle('changed', !!P.edit.edits[line]); }
     P.edit.updateDirty();
+    if (key.startsWith('RUN.') && String(value).toLowerCase() === 'true' &&
+        String(original).replace(/^['"]|['"]$/g, '').toLowerCase() !==
+        'true') {
+        P.edit.promptFlavourSection(key.slice(4));
+    }
 };
 
 P.edit.isChanged = function (node) {
@@ -1923,6 +1930,96 @@ P.edit.addDialog = function () {
         present: P.edit.presentKeys,
         add: P.edit.addParams
     });
+};
+
+P.edit.flavourInfo = function (name) {
+    return (P.docs.flavours || []).filter(function (flavour) {
+        return flavour.name === name;
+    })[0] || null;
+};
+
+P.edit.flavourSectionPresent = function (name) {
+    var info = P.edit.flavourInfo(name);
+    var present = P.edit.presentKeys();
+    var prefixes = info ? (info.own_prefixes || info.prefixes || []) :
+        [name];
+    return prefixes.some(function (prefix) { return !!present[prefix]; });
+};
+
+P.edit.promptFlavourSection = function (name) {
+    if (P.edit.flavourSectionPresent(name)) { return; }
+    var instmode = P.edit.valueFor('GLOBAL.INSTRUMENTMODE');
+    GUI.get('api/pogos/demo_catalog').then(function (result) {
+        var demos = (result.demos || []).filter(function (demo) {
+            return (demo.instrument + '.' + demo.mode) === instmode &&
+                (demo.flavours || []).indexOf(name) >= 0 &&
+                (demo.sections || {})[name] && demo.sections[name].length;
+        });
+        if (!demos.length) {
+            GUI.toast('No demo with a ' + name + ' section is available for ' +
+                      instmode, 'bad');
+            return;
+        }
+        var rows = demos.map(function (demo, index) {
+            return '<label class="choice"><input type="radio" ' +
+                'name="edit-flavour-demo" value="' + index + '"' +
+                (index === 0 ? ' checked' : '') + '><span><b>' +
+                GUI.esc(demo.object || demo.title || demo.setup_key) +
+                '</b><small>' + GUI.esc(demo.description || '') + ' - ' +
+                GUI.esc(demo.setup_key) + '</small></span></label>';
+        }).join('');
+        GUI.dialog({
+            id: 'edit-flavour-demo', wide: true,
+            title: 'Add ' + name + ' section',
+            body: '<p><code>RUN.' + GUI.esc(name) +
+                  '</code> is true, but its section is absent. Choose the ' +
+                  'demo to copy <b>only</b> this flavour from.</p>' +
+                  '<div class="edit-flavour-demos">' + rows + '</div>',
+            buttons: [
+                {label: 'Cancel'},
+                {label: 'Add section', cls: 'primary', onclick: function (
+                    close) {
+                    var selected = document.querySelector(
+                        'input[name="edit-flavour-demo"]:checked');
+                    if (!selected) { return; }
+                    var demo = demos[Number(selected.value)];
+                    close();
+                    P.edit.addFlavourSection(name, demo);
+                }}
+            ]
+        });
+    }).catch(GUI.fail);
+};
+
+P.edit.addFlavourSection = function (name, demo) {
+    var present = P.edit.presentKeys();
+    var entries = ((demo.sections || {})[name] || []).filter(function (entry) {
+        return !present[entry.key];
+    });
+    if (!entries.length) {
+        GUI.toast(name + ' is already present');
+        return;
+    }
+    if (P.edit.view === 'raw') { P.edit.text = P.$('edit-raw').value; }
+    P.edit.currentText().then(function (text) {
+        return GUI.yamlAdd(text, entries);
+    }).then(function (res) {
+        if (res.errors && res.errors.length) {
+            GUI.toast(res.errors.join('\n'), 'bad');
+        }
+        if (!res.added || !res.added.length) { return; }
+        P.edit.text = res.text;
+        P.edit.edits = {};
+        P.$('edit-raw').value = res.text;
+        P.edit.updateGutter();
+        res.added.forEach(function (key) {
+            P.edit.added[key] = true;
+            P.edit.openSecs[key.split('.')[0]] = true;
+        });
+        GUI.toast('Added ' + name + ' from ' + demo.setup_key +
+                  ' (not saved yet)', 'ok');
+        return P.edit.refreshOutline();
+    }).catch(GUI.fail);
 };
 
 P.edit.addParams = function (keys) {
@@ -2126,6 +2223,53 @@ P.edit.copyForm = function () {
             required_params: values};
 };
 
+P.edit.disabledFlavourSections = function () {
+    var present = P.edit.presentKeys();
+    var stale = [];
+    (P.docs.flavours || []).forEach(function (flavour) {
+        if (flavour.name === 'GENERAL' ||
+            String(P.edit.valueFor('RUN.' + flavour.name)).toLowerCase() !==
+                'false') { return; }
+        var prefixes = flavour.own_prefixes || [];
+        if (!prefixes.length) { prefixes = [flavour.name]; }
+        prefixes.forEach(function (prefix) {
+            if (present[prefix] && stale.indexOf(prefix) < 0) {
+                stale.push(prefix);
+            }
+        });
+    });
+    return stale;
+};
+
+P.edit.removeDisabledFlavourSections = function (text) {
+    var keys = P.edit.disabledFlavourSections();
+    if (!keys.length) { return Promise.resolve(text); }
+    var body = '<p>The following run switches are false, but their ' +
+        'flavour section is still present:</p><p><code>' +
+        keys.map(GUI.esc).join('</code>, <code>') + '</code></p>' +
+        '<p>Remove those unused sections from the yaml used to create ' +
+        'the new project?</p>';
+    return GUI.confirm('Remove disabled flavour sections?', body,
+                       'Remove sections').then(function (remove) {
+        if (!remove) { return text; }
+        return GUI.yamlRemove(text, keys).then(function (res) {
+            if (res.errors && res.errors.length) {
+                GUI.toast(res.errors.join('\n'), 'bad');
+            }
+            if (!res.removed || !res.removed.length) { return text; }
+            P.edit.text = res.text;
+            P.edit.edits = {};
+            P.$('edit-raw').value = res.text;
+            P.edit.updateGutter();
+            GUI.toast('Removed disabled section(s): ' +
+                      res.removed.join(', '), 'ok');
+            return P.edit.refreshOutline().then(function () {
+                return res.text;
+            });
+        });
+    });
+};
+
 P.edit.copyProject = function () {
     if (!P.edit.path) { GUI.toast('Load a yaml first', 'bad'); return; }
     if (P.edit.mode !== 'new') {
@@ -2161,6 +2305,8 @@ P.edit.copyProject = function () {
                 return;
             }
             return P.edit.currentText().then(function (text) {
+                return P.edit.removeDisabledFlavourSections(text);
+            }).then(function (text) {
                 return GUI.post('api/pogos/preview', {
                     action: 'edit', form: form
                 }).then(function (preview) {

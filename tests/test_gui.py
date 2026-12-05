@@ -257,6 +257,8 @@ def test_param_descriptions_fit_gui_contract() -> None:
     file_info = params['SOSSISSE.GENERAL.FILES']
     assert 'How to set' not in file_info['description']
     assert 'How to set' in file_info['long_description']
+    assert params['GLOBAL.DATA_PATH']['required']
+    assert not params['GLOBAL.SHOW_PLOTS']['required']
 
 
 def test_demo_catalog_has_public_run_metadata() -> None:
@@ -277,6 +279,9 @@ def test_demo_catalog_has_public_run_metadata() -> None:
         'Pre-extraction': ['TSOVORE'], 'Extraction': ['SOSSISSE']}
     assert demo['observations'] == [dict(pid=1366, obsnumber=3)]
     assert demo['sources']
+    assert demo['sections']['SOSSISSE']
+    assert all(item['key'].startswith('SOSSISSE.')
+               for item in demo['sections']['SOSSISSE'])
     assert not ({'key', 'project', 'id', 'instmode'} & set(demo))
     assert demo['description']
     miri_demos = [item for item in demos
@@ -324,6 +329,21 @@ def test_yaml_filter_overlay_is_shared() -> None:
     assert all(control in script for control in
                ['yaml-filter-instrument', 'yaml-filter-mode',
                 'yaml-filter-object', 'yaml-filter-query'])
+
+
+def test_edit_sections_have_demo_copy_and_delete_controls() -> None:
+    """Edit exposes flavour copy prompts and safe universal deletion."""
+    static = Path(gui_app.__file__).parent / 'static'
+    html = (static / 'pogos_gui.html').read_text()
+    script = (static / 'pogos_gui.js').read_text()
+    style = (static / 'pogos_gui.css').read_text()
+    assert 'class="edit-create-project"' in html
+    assert 'button.edit-create-project' in style
+    assert 'P.edit.promptFlavourSection' in script
+    assert 'P.edit.removeDisabledFlavourSections' in script
+    assert 'P.edit.removalWarnings' in script
+    assert "if (!P.edit.path || !P.params[key])" not in script
+    assert 'P.edit.removeHtml(key)' in script
 
 
 def _request(method: str, route: str, body: dict = None) -> webapp.Request:

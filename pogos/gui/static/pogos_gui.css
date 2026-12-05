@@ -113,6 +113,11 @@
                  gap: 16px; margin-top: 12px; padding-top: 12px;
                  border-top: 1px solid var(--border); }
 .edit-save-bar .field-actions { flex-shrink: 0; }
+button.edit-create-project { border-color: var(--ok); color: #fff;
+                             background: var(--ok); box-shadow: none; }
+button.edit-create-project:hover { filter: brightness(0.9); }
+.edit-flavour-demos { display: grid; gap: 8px; }
+.edit-flavour-demos .choice { margin: 0; }
 .yf-row.guided { box-shadow: inset 4px 0 var(--accent); }
 .yf-row.guided .yf-key::after { content: 'required for new observation';
                                display: block; color: var(--accent);
