@@ -62,3 +62,6 @@ full = ["aperocore @ git+https://github.com/njcuk9999/apero-drs.git@v0.8.running
         "sossisse @ git+https://github.com/njcuk9999/sossisse.git@developer"]
 # dev assumes you are installing aperocore, fleck, eureka and sossisse in editable mode and so does not install them
 dev = ["pytest>=8.0"]
+
+[tool.setuptools.package-data]
+pogos = ["info.yaml"]
