@@ -18,6 +18,7 @@ from aperocore.constants.param_functions import ParamDict
 from aperocore.core import drs_log
 from aperocore.core import drs_misc
 from pogos.core import base
+from pogos.core import file_download
 from pogos.core import general as pogos_general
 from pogos.tsovore.instruments import default as ts_default
 
@@ -90,13 +91,33 @@ def run_sossisse_module(params: ParamDict, pre_inst: Dict[str, Any]):
     # ----------------------------------------------------------------------
     # Deal with input from TSOVORE if available
     # ----------------------------------------------------------------------
+    routed_files = []
     if tsovore_inst is not None:
         sparams = tsovore_input(params, tsovore_inst)
     else:
-        raw_path = sparams.rget('PATHS.RAWPATH', required=True)
+        # Resolve only the routing path; SOSSISSE still owns runtime setup in
+        # get_parameters and must receive the resolved files below.
+        raw_path = sparams.get('PATHS.RAWPATH', None)
+        if raw_path is None:
+            # module_directory uses the same download-path resolver used by
+            # POGOS file staging, including the standard SOSSISSE fallback.
+            path_key = 'SOSSISSE.PATHS.RAWPATH'
+            raw_path = file_download.module_directory(
+                params, 'SOSSISSE.GENERAL.FILES', path_key)
+            # Keep both the independent SOSSISSE dictionary and its POGOS
+            # source view in sync for subsequent consumers.
+            sparams['PATHS.RAWPATH'] = raw_path
+            sossisse_params['PATHS.RAWPATH'] = raw_path
+        else:
+            # Preserve explicit YAML overrides while making routing absolute.
+            raw_path = os.path.abspath(str(raw_path))
+        # Copy routable products from enabled predecessor steps into RAWPATH.
+        # The return value lists the copied destinations; with no predecessor
+        # products it is empty and the YAML-provided FILES remain unchanged.
         routed_files = pogos_general.route_step_inputs(params, pre_inst,
                                                        raw_path)
         if routed_files:
+            # SOSSISSE resolves these basenames relative to PATHS.RAWPATH.
             sparams['GENERAL.FILES'] = [os.path.basename(path)
                                         for path in routed_files]
     # -------------------------------------------------------------------------

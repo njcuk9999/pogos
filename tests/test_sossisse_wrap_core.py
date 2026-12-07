@@ -92,6 +92,29 @@ def test_run_sossisse_forwards_global_identity(tmp_path, monkeypatch):
     assert forwarded['PATHS.RAWPATH'] == str(tmp_path / 'external-raw')
 
 
+def test_run_sossisse_resolves_default_raw_path(tmp_path, monkeypatch):
+    raw_path = tmp_path / 'projects' / 'shared-project' / 'sossisse' / 'inputs'
+    params = ParamDict({
+        'RUN.SOSSISSE': True,
+        'GLOBAL.PROJECT_NAME': 'shared-project',
+        'GLOBAL.DATA_PATH': str(tmp_path),
+        'GLOBAL.YAML_FILE': str(tmp_path / 'profile.yaml'),
+        'SOSSISSE': FakeSubParams({
+            'INPUTS.PROJECT_NAME': 'ignored-module-name',
+            'INPUTS.SOSSIOPATH': '/ignored/module/root',
+            'PATHS.RUN_PATH': None,
+            'PATHS.RAWPATH': None,
+        }),
+    })
+    monkeypatch.setattr(core.sossisse_run, 'main',
+                        lambda __YAML_DICT__: __YAML_DICT__)
+
+    forwarded = core.run_sossisse_module(params, pre_inst={})
+
+    assert params.get('SOSSISSE')['PATHS.RAWPATH'] == str(raw_path)
+    assert forwarded['PATHS.RAWPATH'] == str(raw_path)
+
+
 def test_setup_sossisse_forwards_global_identity_and_run_path(
         tmp_path, monkeypatch):
     run_path = tmp_path / 'projects' / 'shared-project' / 'sossisse'
