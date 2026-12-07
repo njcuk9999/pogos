@@ -64,4 +64,7 @@ full = ["aperocore @ git+https://github.com/njcuk9999/apero-drs.git@v0.8.running
 dev = ["pytest>=8.0"]
 
 [tool.setuptools.package-data]
-pogos = ["info.yaml"]
+pogos = ["**/*"]
+
+[tool.setuptools.exclude-package-data]
+pogos = ["**/*.pyc", "**/*.pyo", "**/*.bak", "**/*.new"]

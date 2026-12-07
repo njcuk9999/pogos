@@ -281,7 +281,7 @@ git clone git@github.com:njcuk9999/sossisse.git -b developer
 git clone git@github.com:njcuk9999/pogos.git -b developer
 
 
-pip install -U -e './apero-drs/apero-core' -e './Eureka' './sossisse[dev]' './pogos[dev]'
+pip install -U -e './apero-drs/apero-core' -e './Eureka' -e './sossisse[dev]' -e './pogos[dev]'
 
 ```
 

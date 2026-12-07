@@ -2,6 +2,5 @@ include tools/images/*.png
 include tools/setup/apero.*
 include */README.md
 include */*/README.md
-include pogos/info.yaml
-include pogos/resources/*
-include pogos/gui/static/*
+recursive-include pogos *
+global-exclude *.py[cod] __pycache__ *.bak *.new
