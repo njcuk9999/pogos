@@ -54,6 +54,7 @@ pogos_gui = "pogos.recipes.pogos_gui:main"
 pogos_config = "pogos.recipes.pogos_config:main"
 pogos_reset = "pogos.recipes.pogos_reset:main"
 pogos_help = "pogos.recipes.pogos_help:main"
+pogos_update_demo = "pogos.tools.pogos_update_demo:main"
 
 [project.optional-dependencies]
 full = ["aperocore @ git+https://github.com/njcuk9999/apero-drs.git@v0.8.running#subdirectory=apero-core",

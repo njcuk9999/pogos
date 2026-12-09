@@ -684,10 +684,14 @@ def main(argv: List[str]) -> int:
                                           'demo-counts', 'demos-all',
                                           'yaml-files',
                                           'reset-preview', 'params',
-                                          'algorithms'])
+                                          'algorithms',
+                                          'update-demo-analyse',
+                                          'update-demo-apply'])
     parser.add_argument('--instmode', default='')
     parser.add_argument('--steps', default='')
     parser.add_argument('--yamlfile', default='')
+    parser.add_argument('--demo', default='')
+    parser.add_argument('--changes', default='')
     args = parser.parse_args(argv)
     try:
         if args.probe == 'demos':
@@ -706,6 +710,15 @@ def main(argv: List[str]) -> int:
             result = probe_params()
         elif args.probe == 'algorithms':
             result = probe_algorithms()
+        elif args.probe in ['update-demo-analyse', 'update-demo-apply']:
+            from pogos.tools import pogos_update_demo
+            result = pogos_update_demo.analyze(
+                args.yamlfile, args.demo, args.instmode)
+            if args.probe == 'update-demo-apply':
+                change_ids = [item for item in args.changes.split(',') if item]
+                result = dict(result,
+                              outcome=pogos_update_demo.apply(result,
+                                                              change_ids))
         else:
             result = probe_reset(args.yamlfile)
     except BaseException as error:

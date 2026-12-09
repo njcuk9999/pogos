@@ -707,6 +707,17 @@ confirmation).</td>
 <td class="action-cell-run"><button class="primary"
     onclick="P.dev.open()">Open...</button></td>
 </tr>
+<tr>
+<td><div class="act-name">Update demo from yaml</div>
+<div class="act-desc">Compare a POGOS yaml with the registered demo classes
+and copy selected portable parameters back into the demo source
+(<code>pogos_update_demo</code>).</div></td>
+<td class="small muted">choose a yaml and demo</td>
+<td class="small">Analyse ranked demo matches, then confirm each parameter
+change before updating Python source.</td>
+<td class="action-cell-run"><button class="primary"
+    onclick="P.up.open()">Open...</button></td>
+</tr>
 <tr class="act-critical">
 <td><div class="act-name">Reset POGOS gui</div>
 <div class="act-desc">Start the gui afresh, as if opened for the first
@@ -867,6 +878,63 @@ try demos without input files</i> is ticked.</div>
 </div>
 </div>
 <div id="console-developer"></div>
+</div>
+
+<!-- Actions > Update demo from yaml (pogos_update_demo) -->
+<div id="act-update-demo" style="display:none">
+<div class="section-card pm-bar">
+<button onclick="P.up.close()">&larr; Actions</button>
+<span class="pm-title">Update demo from yaml</span>
+<span class="grow"></span>
+</div>
+<div class="tabdesc">Compare a yaml with registered <code>PogoDemo</code>
+classes. Local paths and input-file definitions are ignored; only portable
+parameters from enabled reduction flavours are proposed.</div>
+
+<h3>Source yaml</h3>
+<div class="section-card">
+<div class="field-row">
+<div class="field grow"><label class="field-label" for="update-demo-yaml">
+Yaml from this POGOS path or another local file</label>
+<div class="input-group"><select id="update-demo-yaml"
+    onchange="P.up.changed()"></select>
+<button onclick="P.up.browse()">Browse...</button></div></div>
+<button class="primary update-demo-analyse"
+    onclick="P.up.analyse()">Analyse yaml</button>
+</div>
+<div class="muted small" id="update-demo-note"></div>
+</div>
+
+<h3>Demo match</h3>
+<div class="section-card">
+<div class="field-row">
+<div class="field grow"><label class="field-label"
+    for="update-demo-candidate">Registered demo</label>
+<select id="update-demo-candidate" onchange="P.up.analyseSelected()"
+    disabled><option>Analyse a yaml first</option></select></div>
+<div class="update-demo-score small muted" id="update-demo-score"></div>
+</div>
+</div>
+
+<h3>Portable parameter changes</h3>
+<div class="section-card update-demo-proposal-bar">
+<button onclick="P.up.selectAll(true)">Select all</button>
+<button onclick="P.up.selectAll(false)">Select none</button>
+<span class="grow"></span><span id="update-demo-count"
+    class="muted small">No changes analysed.</span>
+</div>
+<div class="section-card table-wrap update-demo-table-wrap">
+<table class="update-demo-table"><thead><tr><th></th><th>Parameter</th>
+<th>Method / flavour</th><th>Current</th><th>From yaml</th></tr></thead>
+<tbody id="update-demo-proposals"></tbody></table>
+</div>
+<div class="section-card update-demo-apply-bar">
+<code id="cli-update-demo" class="cli-chip"></code>
+<div class="field-row"><span id="update-demo-result"
+    class="muted small grow"></span>
+<button id="update-demo-apply" class="primary"
+    onclick="P.up.apply()" disabled>Apply selected...</button></div>
+</div>
 </div>
 </div>
 

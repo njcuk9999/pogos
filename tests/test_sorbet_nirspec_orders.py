@@ -3,6 +3,7 @@
 """Verify trace selection, independent fit state, and legacy SOSS products."""
 
 import ast
+from contextlib import nullcontext
 from copy import deepcopy
 import importlib
 import os
@@ -169,6 +170,28 @@ def test_combined_wlc_tables_have_independent_times(tmp_path, fits, traces):
                                       np.arange(trace + 2) + 100 * trace)
 
 
+class TraceParamView:
+    """Expose the parameter-view methods used by SORBET orchestration."""
+
+    def __init__(self, params, prefix):
+        """Keep a live view of relative keys below a parameter prefix."""
+        self.params = params
+        self.prefix = f'{prefix}.'
+
+    def __contains__(self, key):
+        """Return whether a relative key exists in the parent mapping."""
+        return f'{self.prefix}{key}' in self.params
+
+    def __getitem__(self, key):
+        """Return one relative key from the parent mapping."""
+        return self.params[f'{self.prefix}{key}']
+
+    def rget(self, key, override=None, required=False, func=None):
+        """Delegate relative retrieval to the parent parameter mapping."""
+        full_key = f'{self.prefix}{key}'
+        return self.params.rget(full_key, override, required, func)
+
+
 class TraceParams(ParamDict):
     """Provide flat-key parameter views for isolated orchestration tests."""
 
@@ -178,18 +201,14 @@ class TraceParams(ParamDict):
 
         :param key: Exact parameter name or prefix without a trailing dot.
         :param default: Value returned if neither a value nor a view exists.
-        :return: Stored value, independent TraceParams view, or default.
+        :return: Stored value, a TraceParamView, or default.
         """
         # Exact values, including None, take precedence over prefix views.
         if key in self:
             return self[key]
-        # Copy relative keys to mimic the views consumed by the wrappers.
+        # Expose only the real SubParamDict-style surface used at runtime.
         if any(name.startswith(key + '.') for name in self):
-            relative_values = dict()
-            for name, value in self.items():
-                if name.startswith(key + '.'):
-                    relative_values[name[len(key) + 1:]] = value
-            return TraceParams(relative_values)
+            return TraceParamView(self, key)
         return default
 
     def set_source(self, key, source):
@@ -206,6 +225,14 @@ def orchestration_functions(**namespace):
     """
     # Only an annotation needs the instrument class during compilation.
     namespace.setdefault('sdefault', SimpleNamespace(Instrument=object))
+    namespace.setdefault('splan', SimpleNamespace(
+        SB_TRACE='trace',
+        trace_labels=lambda traces: [f'trace {trace}'
+                                    for trace in (traces or [None])]))
+    namespace.setdefault('gprogress', SimpleNamespace(
+        start=lambda *args, **kwargs: None,
+        end=lambda *args, **kwargs: None,
+        step=lambda *args, **kwargs: nullcontext()))
     names = ['sossisse_input', 'run_sorbet_wlcta', '_trace_fit_params',
              '_validate_traces',
              'run_sorbet_slcta', '_deal_with_slcta_input_file']

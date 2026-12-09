@@ -2959,6 +2959,200 @@ P.act.reset = function () {
 };
 
 /* ==========================================================================
+   Actions > Update demo from yaml (pogos_update_demo)
+   ========================================================================== */
+P.up = {seq: 0, analysis: null, selected: null};
+
+P.up.open = function () {
+    P.$('act-main').style.display = 'none';
+    P.$('act-update-demo').style.display = '';
+    P.fillYamlSelect('update-demo-yaml');
+    P.up.cli();
+    window.scrollTo(0, 0);
+};
+
+P.up.close = function () {
+    P.$('act-update-demo').style.display = 'none';
+    P.$('act-main').style.display = '';
+};
+
+P.up.browse = function () {
+    GUI.pickFile({title: 'Choose a POGOS yaml', any: true,
+                  ext: ['.yaml', '.yml'],
+                  start: P.path ? P.path + '/yamls' : ''})
+        .then(function (path) {
+            if (!path) { return; }
+            return GUI.get('api/pogos/yaml', {path: path}).then(function (data) {
+                if (!P.summaryOf(data.path)) { P.extraYamls.push(data.summary); }
+                P.fillYamlSelect('update-demo-yaml');
+                P.$('update-demo-yaml').value = data.path;
+                P.up.changed();
+            });
+        }).catch(GUI.fail);
+};
+
+P.up.changed = function () {
+    P.up.analysis = null;
+    P.up.selected = null;
+    P.$('update-demo-candidate').disabled = true;
+    P.$('update-demo-candidate').innerHTML =
+        '<option>Analyse a yaml first</option>';
+    P.$('update-demo-proposals').innerHTML = '';
+    P.$('update-demo-count').textContent = 'No changes analysed.';
+    P.$('update-demo-result').textContent = '';
+    P.$('update-demo-apply').disabled = true;
+    P.up.cli();
+};
+
+P.up.cli = function () {
+    var yaml = P.$('update-demo-yaml').value.trim();
+    var candidate = P.up.selected;
+    var args = ['pogos_update_demo', yaml || '<yaml>'];
+    if (candidate) { args.push('--demo=' + candidate.key);
+                     args.push('--analyse'); }
+    var quote = function (text) {
+        return /^[\w@%+=:,.\/-]+$/.test(text) ? text :
+            "'" + text.replace(/'/g, "'\"'\"'") + "'";
+    };
+    GUI.setCli('cli-update-demo', args.map(quote).join(' '));
+};
+
+P.up.analyse = function () {
+    var yaml = P.$('update-demo-yaml').value.trim();
+    if (!yaml) { GUI.toast('Choose a yaml file first', 'bad'); return; }
+    var seq = ++P.up.seq;
+    P.$('update-demo-note').textContent = 'Ranking registered demos...';
+    GUI.post('api/pogos/update_demo_analyse', {yaml: yaml})
+        .then(function (result) {
+            if (seq !== P.up.seq) { return; }
+            P.up.renderCandidates(result.candidates || []);
+            P.$('update-demo-note').textContent = (result.candidates || [])
+                .length + ' registered demo candidate(s).';
+            if (result.candidates && result.candidates.length) {
+                P.up.analyseSelected();
+            }
+        }).catch(GUI.fail);
+};
+
+P.up.renderCandidates = function (candidates) {
+    var select = P.$('update-demo-candidate');
+    select.innerHTML = candidates.map(function (candidate) {
+        var reasons = (candidate.reasons || []).join('; ') || 'registered';
+        return '<option value="' + GUI.esc(candidate.key) + '" data-mode="' +
+            GUI.esc(candidate.instmode) + '">' + GUI.esc(candidate.key) +
+            ' - ' + GUI.esc(candidate.object) + ' (score ' +
+            candidate.score + ': ' + GUI.esc(reasons) + ')</option>';
+    }).join('') || '<option>No matching demos</option>';
+    select.disabled = !candidates.length;
+    P.up.selected = candidates.length ? candidates[0] : null;
+    if (P.up.selected) { select.value = P.up.selected.key; }
+    P.up.cli();
+};
+
+P.up.analyseSelected = function () {
+    var yaml = P.$('update-demo-yaml').value.trim();
+    var select = P.$('update-demo-candidate');
+    var option = select.options[select.selectedIndex];
+    if (!yaml || !option || !option.value) { return; }
+    var mode = option.getAttribute('data-mode') || '';
+    var seq = ++P.up.seq;
+    P.$('update-demo-note').textContent = 'Comparing portable parameters...';
+    return GUI.post('api/pogos/update_demo_analyse', {
+        yaml: yaml, demo: option.value, instmode: mode})
+        .then(function (result) {
+            if (seq !== P.up.seq) { return; }
+            P.up.analysis = result;
+            P.up.selected = result.selected;
+            var selected = result.selected || {};
+            P.$('update-demo-score').textContent = selected.source || '';
+            P.$('update-demo-note').textContent = 'Analysed ' +
+                (selected.class_name || option.value) + '.';
+            P.up.renderProposals(result.proposals || []);
+            P.up.cli();
+        }).catch(GUI.fail);
+};
+
+P.up.valueHtml = function (value) {
+    var text = JSON.stringify(value, null, 2);
+    return '<code>' + GUI.esc(text === undefined ? String(value) : text) +
+        '</code>';
+};
+
+P.up.renderProposals = function (proposals) {
+    var body = P.$('update-demo-proposals');
+    body.innerHTML = proposals.map(function (item) {
+        return '<tr><td><input type="checkbox" data-update-id="' +
+            GUI.esc(item.id) + '" onchange="P.up.changeCount()"></td><td>' +
+            '<div class="update-demo-key mono">' + GUI.esc(item.key) +
+            '</div><div class="small muted">' + GUI.esc(item.description) +
+            '</div></td><td><div class="mono">' + GUI.esc(item.method) +
+            '</div><span class="pill run">' + GUI.esc(item.step) +
+            '</span></td><td class="update-demo-value">' +
+            P.up.valueHtml(item.old) + '</td><td class="update-demo-value">' +
+            P.up.valueHtml(item.new) + '</td></tr>';
+    }).join('') || '<tr><td colspan="5" class="muted">No portable ' +
+        'parameter changes are needed.</td></tr>';
+    P.$('update-demo-count').textContent = proposals.length + ' proposal(s)';
+    P.up.changeCount();
+};
+
+P.up.changeIds = function () {
+    return Array.prototype.slice.call(document.querySelectorAll(
+        '[data-update-id]:checked')).map(function (box) {
+            return box.getAttribute('data-update-id');
+        });
+};
+
+P.up.changeCount = function () {
+    var count = P.up.changeIds().length;
+    P.$('update-demo-apply').disabled = !count;
+    P.$('update-demo-result').textContent = count ?
+        count + ' selected change(s), pending confirmation.' :
+        'Tick each parameter change to confirm it.';
+};
+
+P.up.selectAll = function (on) {
+    document.querySelectorAll('[data-update-id]').forEach(function (box) {
+        box.checked = on;
+    });
+    P.up.changeCount();
+};
+
+P.up.apply = function () {
+    var changes = P.up.changeIds();
+    var analysis = P.up.analysis;
+    if (!analysis || !analysis.selected || !changes.length) {
+        GUI.toast('Select at least one proposed change', 'bad'); return;
+    }
+    var selected = analysis.selected;
+    var rows = changes.map(function (id) {
+        var item = (analysis.proposals || []).filter(function (proposal) {
+            return proposal.id === id;
+        })[0];
+        return item ? '<li><code>' + GUI.esc(item.key) + '</code></li>' : '';
+    }).join('');
+    GUI.confirm('Apply demo changes?', '<p>Update <code>' +
+        GUI.esc(selected.source) + '</code> for <b>' + GUI.esc(selected.key) +
+        '</b>.</p><ul>' + rows + '</ul><p>Each ticked change is applied as ' +
+        'one source edit. Local paths and file definitions are not included.' +
+        '</p>', 'Apply ' + changes.length).then(function (ok) {
+        if (!ok) { return; }
+        P.$('update-demo-apply').disabled = true;
+        return GUI.post('api/pogos/update_demo_apply', {
+            yaml: analysis.yaml, demo: selected.key,
+            instmode: selected.instmode, changes: changes
+        }).then(function (result) {
+            var outcome = result.outcome || {};
+            P.$('update-demo-result').textContent = 'Applied ' +
+                (outcome.applied || 0) + ' change(s) to ' +
+                (outcome.source || selected.source) + '.';
+            GUI.toast('Demo source updated', 'ok');
+            P.up.analyseSelected();
+        });
+    }).catch(GUI.fail);
+};
+
+/* ==========================================================================
    Actions > Run all demos page (pogos_run_demos - set up and run every
    demo)
    ========================================================================== */

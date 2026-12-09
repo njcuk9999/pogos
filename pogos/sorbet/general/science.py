@@ -166,8 +166,10 @@ def load_slc(params: ParamDict, input_file: str,
     slcta_params = params.get('SORBET.SLCA')
     resolution_bin = slcta_params.rget('RESOLUTION_BIN', required=True,
                                        func=func_name)
-    binning_wavemin = slcta_params.get('BINNING_WAVEMIN', None)
-    binning_wavemax = slcta_params.get('BINNING_WAVEMAX', None)
+    binning_wavemin = (slcta_params['BINNING_WAVEMIN']
+                       if 'BINNING_WAVEMIN' in slcta_params else None)
+    binning_wavemax = (slcta_params['BINNING_WAVEMAX']
+                       if 'BINNING_WAVEMAX' in slcta_params else None)
     # check if the file exists
     if os.path.exists(input_file):
         filename = input_file

@@ -493,7 +493,7 @@ def _deal_with_slcta_input_file(params) -> Tuple[List[str], List[int | None]]:
     # check the dataset (multiple channels/traces?)
     input_files = slcta_params.rget('INPUT_FILE', required=True, func=func_name)
     # None is meaningful here and must not become a required setting.
-    traces = slcta_params.get('TRACES')
+    traces = slcta_params['TRACES'] if 'TRACES' in slcta_params else None
     _validate_traces(traces, 'SORBET.SLCA.TRACES')
     # Normalize a single filename locally without mutating its stored value.
     if isinstance(input_files, str):

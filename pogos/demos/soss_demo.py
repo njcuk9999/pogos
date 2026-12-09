@@ -209,9 +209,27 @@ class SossTrappist1bDemo(demos.PogoDemo):
                        value=[1, 2])
 
         # =====================================================================
-        # Definition of inputs related to the position within data cube timeseries
+        # Definition of inputs related to plots
+        # =====================================================================
+        cgroup = 'SOSSISSE.PLOTS'
+
+        # File formats written for SOSSISSE figures
+        self.cdict.set('FIGURE_TYPES', group=cgroup, source=__NAME__,
+                       value=['png'])
+
+        # =====================================================================
+        # Definition of inputs related to the position within data cube
+        #     timeseries
         # =====================================================================
         cgroup = 'SOSSISSE.WLC.INPUTS'
+
+        # Mask samples flagged by the configured data-quality values
+        self.cdict.set('APPLY_DQ_FLAGS', group=cgroup, source=__NAME__,
+                       value=True)
+        self.cdict.set('DQ_METHOD', group=cgroup, source=__NAME__,
+                       value='across timeseries')
+        self.cdict.set('DQ_THRESHOLD', group=cgroup, source=__NAME__,
+                       value=0.3)
 
         # Integrations used to construct a model PSF.
         #     This should be a list of [start, end] lists
@@ -243,9 +261,14 @@ class SossTrappist1bDemo(demos.PogoDemo):
                        value=[-5.0, 5.2, 0.2])
 
         # =====================================================================
-        # Definition of inputs related to handling of the data within each frame
+        # Definition of inputs related to handling of the data within each
+        #     frame
         # =====================================================================
         cgroup = 'SOSSISSE.WLC.GENERAL'
+
+        # Apply the configured 1/f detector-noise correction
+        self.cdict.set('APPLY_1F_CORR', group=cgroup, source=__NAME__,
+                       value=True)
 
         # Trace extraction width. Set to 0 to use the full image
         self.cdict.set('LINRECON_TRACE_WIDTH', group=cgroup, source=__NAME__,
@@ -265,9 +288,11 @@ class SossTrappist1bDemo(demos.PogoDemo):
                        value=10)
 
     def sorbet(self):
-        # Add the sub-constants-dictionary for SORBET
-        SORBET_CDict = sbconst.SORBET_CDict.copy(source=__NAME__)
-        self.cdict.add_sub_cdict('SORBET', SORBET_CDict, source=__NAME__)
+        # Add the sub-constants-dictionary for SORBET once. Both flavours can
+        # be selected, and adding the copy twice would reset earlier values.
+        if 'SORBET.GENERAL.DESCRIPTION' not in self.cdict.storage:
+            SORBET_CDict = sbconst.SORBET_CDict.copy(source=__NAME__)
+            self.cdict.add_sub_cdict('SORBET', SORBET_CDict, source=__NAME__)
 
         # =====================================================================
         # Constants for SORBET: Suite Of Reduction tools for Both Eclipse
@@ -279,6 +304,15 @@ class SossTrappist1bDemo(demos.PogoDemo):
         # is it a transit or an eclipse etc.
         self.cdict.set('DESCRIPTION', group=cgroup, source=__NAME__,
                        value=self.description)
+
+        # =====================================================================
+        # Definition of inputs related to plots
+        # =====================================================================
+        cgroup = 'SORBET.PLOTS'
+
+        # File formats written for SORBET figures
+        self.cdict.set('FIGURE_TYPES', group=cgroup, source=__NAME__,
+                       value=['png'])
 
     def sorbet_wlca(self):
         # =====================================================================
@@ -300,22 +334,23 @@ class SossTrappist1bDemo(demos.PogoDemo):
         # =====================================================================
         # Definition of general inputs SORBET_WLCA
         # =====================================================================
-        # Prior distributions for the default juliet parameterization
+        # Juliet parameters used for the white light curve fit
         jps_values = ['P_p1', 't0_p1', 'p_p1', 'b_p1', 'a_p1',
                       'ecc_p1', 'omega_p1',
                       'q1_{INST_MODE}', 'q2_{INST_MODE}',
                       'mdilution_{INST_MODE}', 'mflux_{INST_MODE}',
-                      'sigma_w_{INST_MODE}']
+                      'sigma_w_{INST_MODE}',
+                      'GP_sigma_{INST_MODE}', 'GP_rho_{INST_MODE}']
         self.cdict.set('JULIET_PARAMETERS', group=cgroup, source=__NAME__,
                        value=jps_values)
 
-        # Prior distributions for the default juliet parameterization
+        # Prior distributions for the white light curve fit
         jpd_values = dict()
         jpd_values['P_p1'] = 'fixed'
-        jpd_values['t0_p1'] = 'uniform'
+        jpd_values['t0_p1'] = 'fixed'
         jpd_values['p_p1'] = 'uniform'
-        jpd_values['b_p1'] = 'truncatednormal'
-        jpd_values['a_p1'] = 'uniform'
+        jpd_values['b_p1'] = 'fixed'
+        jpd_values['a_p1'] = 'fixed'
         jpd_values['ecc_p1'] = 'fixed'
         jpd_values['omega_p1'] = 'fixed'
         jpd_values['q1_{INST_MODE}'] = 'uniform'
@@ -323,16 +358,19 @@ class SossTrappist1bDemo(demos.PogoDemo):
         jpd_values['mdilution_{INST_MODE}'] = 'fixed'
         jpd_values['mflux_{INST_MODE}'] = 'fixed'
         jpd_values['sigma_w_{INST_MODE}'] = 'loguniform'
+        jpd_values['GP_sigma_{INST_MODE}'] = 'loguniform'
+        jpd_values['GP_rho_{INST_MODE}'] = 'loguniform'
         self.cdict.set('JULIET_PRIOR_DISTS', group=cgroup, source=__NAME__,
                        value=jpd_values)
+
         # Priors for the default juliet parameterization
         # Following Lim et al. 2023
         jpv_values = dict()
         jpv_values['P_p1'] = 1.51087081
-        jpv_values['t0_p1'] = [2459779.1, 2459779.3]
+        jpv_values['t0_p1'] = 2459779.210475
         jpv_values['p_p1'] = [0.01, 0.22]
-        jpv_values['b_p1'] = [0.095, 0.65, 0.0, 1.0]
-        jpv_values['a_p1'] = [10, 30]
+        jpv_values['b_p1'] = 0.098
+        jpv_values['a_p1'] = 20.66
         jpv_values['ecc_p1'] = 0.0
         jpv_values['omega_p1'] = 90.0
         jpv_values['q1_{INST_MODE}'] = [0.0, 1.0]
@@ -340,12 +378,18 @@ class SossTrappist1bDemo(demos.PogoDemo):
         jpv_values['mdilution_{INST_MODE}'] = 1.0
         jpv_values['mflux_{INST_MODE}'] = 0.0
         jpv_values['sigma_w_{INST_MODE}'] = [1, 1000]
+        jpv_values['GP_sigma_{INST_MODE}'] = [1e-6, 1e6]
+        jpv_values['GP_rho_{INST_MODE}'] = [1e-3, 1e3]
         self.cdict.set('JULIET_PRIOR_VALS', group=cgroup, source=__NAME__,
                        value=jpv_values)
 
-        # Fit temporal slope by default
+        # =====================================================================
+        # Definition of white light curve detrending
+        # =====================================================================
         self.cdict.set('LINEAR_DETRENDING', group=cgroup, source=__NAME__,
-                       value='time')
+                       value=None)
+        self.cdict.set('LINEAR_DETRENDING_TYPE', group=cgroup,
+                       source=__NAME__, value='null')
 
     def sorbet_slca(self):
         # =====================================================================
@@ -369,9 +413,18 @@ class SossTrappist1bDemo(demos.PogoDemo):
         self.cdict.set('TRACES', group=cgroup, source=__NAME__,
                        value=[1])
 
-        # Degrading spectral resolution before fitting
+        # =====================================================================
+        # Definition of spectral binning
+        # =====================================================================
+        # Degrade the spectral resolution before fitting
         self.cdict.set('RESOLUTION_BIN', group=cgroup, source=__NAME__,
                        value=20)
+
+        # Centre wavelengths limiting the logarithmic spectral bins
+        self.cdict.set('BINNING_WAVEMIN', group=cgroup, source=__NAME__,
+                       value=0.85)
+        self.cdict.set('BINNING_WAVEMAX', group=cgroup, source=__NAME__,
+                       value=2.80)
 
         # =====================================================================
         # Definition of general inputs SORBET_SLCA

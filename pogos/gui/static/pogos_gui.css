@@ -680,6 +680,23 @@ input[data-param], select[data-param], textarea[data-param] { cursor: auto; }
 /* Status: run counts per state (shared aperocore gui_summary.css) */
 .status-summary { padding: 10px 14px; }
 
+/* Actions > Update demo from yaml */
+.update-demo-analyse { align-self: end; white-space: nowrap; }
+.update-demo-score { max-width: 54%; overflow-wrap: anywhere;
+                     align-self: end; }
+.update-demo-proposal-bar, .update-demo-apply-bar { display: flex;
+    align-items: center; gap: 8px; }
+.update-demo-apply-bar { flex-direction: column; align-items: stretch; }
+.update-demo-table-wrap { max-height: 56vh; overflow: auto; }
+.update-demo-table th { position: sticky; top: 0; z-index: 1;
+                        background: var(--panel); }
+.update-demo-table td { vertical-align: top; }
+.update-demo-table td:first-child { width: 24px; text-align: center; }
+.update-demo-key { font-weight: 600; color: var(--strong); }
+.update-demo-value { min-width: 180px; max-width: 360px; }
+.update-demo-value code { display: block; white-space: pre-wrap;
+                         overflow-wrap: anywhere; font-size: 11px; }
+
 /* Actions > Run all demos page */
 .dev-steps { display: flex; flex-wrap: wrap; gap: 10px; }
 .dev-level { border: 1px solid var(--border); border-radius: 7px;

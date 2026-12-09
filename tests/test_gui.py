@@ -422,6 +422,49 @@ def test_app_reset_needs_typed_confirmation(pogos_path: Path) -> None:
     assert response.code == 400
 
 
+def test_update_demo_page_and_routes(pogos_path: Path, monkeypatch) -> None:
+    """Update demo is a separate page with checked proposal apply routes."""
+    static = Path(gui_app.__file__).parent / 'static'
+    html = (static / 'pogos_gui.html').read_text()
+    script = (static / 'pogos_gui.js').read_text()
+    assert 'id="act-update-demo"' in html
+    assert 'onclick="P.up.open()"' in html
+    assert 'P.up.analyseSelected' in script
+    assert 'P.up.apply' in script
+    assert 'act-demos' not in html.split('id="act-update-demo"', 1)[1].split(
+        '<!-- Actions >', 1)[0]
+
+    app = gui_app.PogosGuiApp(str(pogos_path))
+    calls = []
+
+    def probe(args):
+        calls.append(args)
+        return dict(yaml=args[1].split('=', 1)[1], candidates=[],
+                    selected=dict(key='t1b.sossisse',
+                                  instmode='JWST.NIRISS.SOSS'),
+                    proposals=[], outcome=dict(applied=1))
+
+    monkeypatch.setattr(app, '_run_probe', probe)
+    yaml_path = str(pogos_path / 'yamls' / 'a.yaml')
+    analysed = app.handle(_request('POST', '/api/pogos/update_demo_analyse',
+                                   dict(yaml=yaml_path)))
+    assert analysed.code == 200
+    assert calls[-1][0] == 'update-demo-analyse'
+    refused = app.handle(_request('POST', '/api/pogos/update_demo_apply',
+                                  dict(yaml=yaml_path,
+                                       demo='t1b.sossisse', changes=[])))
+    assert refused.code == 400
+    applied = app.handle(_request('POST', '/api/pogos/update_demo_apply',
+                                  dict(yaml=yaml_path,
+                                       demo='t1b.sossisse',
+                                       instmode='JWST.NIRISS.SOSS',
+                                       changes=['abc123'])))
+    assert applied.code == 200
+    assert calls[-1][:2] == ['update-demo-apply',
+                              '--yamlfile=' + yaml_path]
+    assert '--changes=abc123' in calls[-1]
+
+
 def test_progress_status_roundtrip(tmp_path: Path, monkeypatch) -> None:
     """Progress events of a run become the Status tab tables."""
     from pogos.core import progress

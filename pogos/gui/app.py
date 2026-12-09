@@ -384,9 +384,12 @@ class PogosGuiApp(webapp.GuiApp):
         post('/api/pogos/runs_reset', self.api_runs_reset)
         post('/api/pogos/stop_all', self.api_stop_all)
         post('/api/pogos/retry_failed', self.api_retry_failed)
-        # developer actions (Actions tab): set up + run every demo
+        # developer actions (Actions tab): run demos and update demo code
         post('/api/pogos/alldemos_list', self.api_alldemos_list)
         post('/api/pogos/alldemos', self.api_alldemos)
+        post('/api/pogos/update_demo_analyse',
+             self.api_update_demo_analyse)
+        post('/api/pogos/update_demo_apply', self.api_update_demo_apply)
         post('/api/pogos/gui_reset', self.api_gui_reset)
         get('/api/pogos/streams', self.api_streams)
         get('/api/pogos/stream', self.api_stream)
@@ -1988,6 +1991,66 @@ class PogosGuiApp(webapp.GuiApp):
                      display=shlex.join(['pogos_run_demos'] + args),
                      env=dict())
         return self._start('developer', 'alldemo', built, interactive=True)
+
+    def api_update_demo_analyse(self, request: webapp.Request
+                                ) -> webapp.Response:
+        """
+        Analyze a yaml against registered demos using pogos_update_demo.
+
+        :param request: Request, yaml and optional demo / instmode fields
+
+        :return: Response, json with candidates and portable proposals
+        """
+        missing = self._need_path()
+        if missing is not None:
+            return missing
+        yaml_path = os.path.realpath(os.path.expanduser(
+            str(request.arg('yaml', '') or '')))
+        if not os.path.isfile(yaml_path):
+            return webapp.Response.error('choose a yaml file first')
+        args = ['update-demo-analyse', '--yamlfile=' + yaml_path]
+        demo = str(request.arg('demo', '') or '').strip()
+        instmode = str(request.arg('instmode', '') or '').strip()
+        if demo:
+            args.append('--demo=' + demo)
+        if instmode:
+            args.append('--instmode=' + instmode)
+        result = self._run_probe(args)
+        if 'error' in result:
+            return webapp.Response.error(result['error'])
+        return webapp.Response.json(result)
+
+    def api_update_demo_apply(self, request: webapp.Request) -> webapp.Response:
+        """
+        Apply checked portable demo proposals from the GUI.
+
+        :param request: Request, yaml, demo, instmode and change id list
+
+        :return: Response, json with the apply outcome
+        """
+        missing = self._need_path()
+        if missing is not None:
+            return missing
+        yaml_path = os.path.realpath(os.path.expanduser(
+            str(request.arg('yaml', '') or '')))
+        if not os.path.isfile(yaml_path):
+            return webapp.Response.error('choose a yaml file first')
+        demo = str(request.arg('demo', '') or '').strip()
+        if not demo:
+            return webapp.Response.error('choose a demo first')
+        changes = [str(item).strip() for item in
+                   (request.arg('changes', []) or []) if str(item).strip()]
+        if not changes:
+            return webapp.Response.error('select at least one change')
+        args = ['update-demo-apply', '--yamlfile=' + yaml_path,
+                '--demo=' + demo, '--changes=' + ','.join(changes)]
+        instmode = str(request.arg('instmode', '') or '').strip()
+        if instmode:
+            args.append('--instmode=' + instmode)
+        result = self._run_probe(args)
+        if 'error' in result:
+            return webapp.Response.error(result['error'])
+        return webapp.Response.json(result)
 
     # -------------------------------------------------------------------------
     # plots / projects routes
