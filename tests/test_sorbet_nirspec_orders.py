@@ -516,6 +516,24 @@ def test_standalone_slca_rejects_ambiguous_file_selection(traces, input_files,
         general._deal_with_slcta_input_file(params)
 
 
+def test_slca_file_count_error_explains_trace_and_file_pairing():
+    """Identify the trace source, missing entry, and available filenames."""
+    general = orchestration_functions()
+    params = TraceParams()
+    params['SORBET.SLCA.INPUT_FILE'] = ['combined.fits']
+    params['SORBET.SLCA.TRACES'] = [1, 2]
+
+    with pytest.raises(ValueError) as exc_info:
+        general._deal_with_slcta_input_file(params)
+
+    message = str(exc_info.value)
+    assert 'SORBET.SLCA.TRACES=[1, 2]' in message
+    assert 'trace 1: combined.fits' in message
+    assert 'trace 2: MISSING' in message
+    assert "SORBET.SLCA.INPUT_FILE=['combined.fits']" in message
+    assert 'repeat the combined filename for every selected trace' in message
+
+
 @pytest.mark.parametrize('trace', [None, 1, 2])
 def test_soss_channel_is_explicit_and_only_trace_two_is_cut(tmp_path, fits,
                                                           trace):

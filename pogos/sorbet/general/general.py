@@ -511,8 +511,24 @@ def _deal_with_slcta_input_file(params) -> Tuple[List[str], List[int | None]]:
         return input_files, [None]
     # Repeated combined filenames are allowed, but every trace needs a file.
     if len(traces) != len(input_files):
-        emsg = (f'The number of traces ({len(traces)}) must match '
-                f'the number of input files ({len(input_files)}).')
+        pairings = []
+        for index, trace in enumerate(traces):
+            if index < len(input_files):
+                filename = input_files[index]
+            else:
+                filename = 'MISSING'
+            pairings.append(f'trace {trace}: {filename}')
+        pairing_text = '; '.join(pairings)
+        emsg = (
+            'SLCA trace/input-file count mismatch: the number of selected '
+            'traces must match the number of input-file entries. '
+            f'SORBET.SLCA.TRACES={traces} determines {len(traces)} expected '
+            f'input-file entries, but SORBET.SLCA.INPUT_FILE={input_files} '
+            f'provides {len(input_files)}. Expected pairings in trace order: '
+            f'{pairing_text}. Each selected trace requires one positional '
+            'input-file entry; repeat the combined filename for every selected '
+            'trace when one FITS product contains all traces.'
+        )
         raise sorbet_base.SorbetException(emsg)
 
     return input_files, traces
