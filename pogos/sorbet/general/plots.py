@@ -40,20 +40,21 @@ WLOG = drs_log.wlog
 # =============================================================================
 def save_show_plot(params: ParamDict, outname: str, method: str,
                    title: str, description: str = 'No description',
-                   func_name = 'Unknown'):
+                   func_name = 'Unknown', dpi: int = None) -> None:
     """
     Save and show the plot
     :param params: ParamDict, the parameter dictionary of constants
     :param outname: str, the output name for the plot
+    :param dpi: int, optional output resolution in dots per inch
 
-    :return:
+    :return: None
     """
     figure_types = f'SORBET.PLOTS.FIGURE_TYPES'
     plot_path = f'SORBET.{method}.PLOT_PATH'
     plot_show = f'SORBET.PLOTS.SHOW'
 
     pogos_plots.save_show_plot(params, outname, figure_types, plot_path,
-                               plot_show, title, description, func_name)
+                               plot_show, title, description, func_name, dpi)
 
 
 def plot_corner(params: ParamDict, dataset: juliet.load, results: juliet.fit,
@@ -102,6 +103,12 @@ def plot_corner(params: ParamDict, dataset: juliet.load, results: juliet.fit,
         'levels': (0.393, 0.865, 0.989),
     }
     fig = corner.corner(posterior_data, labels=juliet_params, **corner_kwargs)
+    figure_width, figure_height = fig.get_size_inches()
+    export_width = figure_width * 1.15
+    export_height = figure_height * 1.15
+    fig.set_size_inches(export_width, export_height)
+    maximum_edge = 8000
+    export_dpi = min(300, int(maximum_edge / max(export_width, export_height)))
     # -------------------------------------------------------------------------
     # add a full-precision parameter summary in the empty upper triangle
     percentiles = np.percentile(posterior_data, [16, 50, 84], axis=0)
@@ -181,7 +188,8 @@ def plot_corner(params: ParamDict, dataset: juliet.load, results: juliet.fit,
     if bin_params is not None:
         tag += '_{SUFFIX}'.format(**bin_params)
     # save and show the plot
-    save_show_plot(params, tag, method, title, description, func_name)
+    save_show_plot(params, tag, method, title, description, func_name,
+                   dpi=export_dpi)
 
 
 def plot_transit(params: ParamDict, dataset: juliet.load, results: juliet.fit,

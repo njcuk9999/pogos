@@ -62,13 +62,14 @@ def plot_file(params: ParamDict, outname: str, plot_path, title,
 def save_show_plot(params: ParamDict, outname: str, figure_types: str,
                    plot_path: str, plot_show: str,
                    title: str = '', description: str = 'No description',
-                   func_name = 'Unknown'):
+                   func_name = 'Unknown', dpi: int = None) -> None:
     """
     Save and show the plot
     :param params: dict, the parameters for the instrument
     :param outname: str, the output name for the plot
+    :param dpi: int, optional output resolution in dots per inch
 
-    :return:
+    :return: None
     """
     plot_directory = params.rget(plot_path, required=True)
     output_figure_types = params.rget(figure_types, required=True)
@@ -84,7 +85,10 @@ def save_show_plot(params: ParamDict, outname: str, figure_types: str,
         msg = f'Plotting graph: {basename}'
         WLOG(params, '', msg)
         # save the figure
-        plt.savefig(abspath)
+        save_kwargs = dict()
+        if dpi is not None:
+            save_kwargs['dpi'] = dpi
+        plt.savefig(abspath, **save_kwargs)
     # if we want to show the plot do it now
     if params[plot_show]:
         # describe the figure for the gui plot stream (ignored elsewhere)
