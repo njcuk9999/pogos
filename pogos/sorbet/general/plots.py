@@ -116,7 +116,7 @@ def plot_corner(params: ParamDict, dataset: juliet.load, results: juliet.fit,
     for index, label in enumerate(juliet_params):
         p16, p50, p84 = percentiles[:, index]
         values = (p50, p84 - p50, p50 - p16)
-        table_rows.append([label] + [format(value, '.16e') for value in values])
+        table_rows.append([label] + [format(value, '.6f') for value in values])
 
     nparams = len(juliet_params)
     if nparams > 1:
