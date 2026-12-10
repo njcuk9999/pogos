@@ -224,6 +224,56 @@ def _current(children: List[Dict[str, Any]]) -> List[str]:
     return []
 
 
+def _set_rerun_states(stages: List[Dict[str, Any]], run_status: str
+                      ) -> None:
+    """
+    Add server-derived rerun availability to flavour stages.
+
+    A flavour depends on the completed preamble and, when present, every
+    planned flavour in the immediately preceding reduction level. Levels
+    omitted by the user impose no dependency.
+
+    :param stages: List[Dict[str, Any]], parsed status stages in plan order.
+    :param run_status: str, overall run status from the progress record.
+
+    :return: None; each non-preamble stage receives a ``rerun`` mapping.
+    """
+    level_order = ['Pre-extraction', 'Extraction', 'Post-extraction']
+    preamble = next((stage for stage in stages
+                     if stage.get('level') == PREAMBLE_LEVEL), None)
+    for stage in stages:
+        level = str(stage.get('level'))
+        if level == PREAMBLE_LEVEL or level not in level_order:
+            continue
+        blockers = []
+        reason = None
+        if run_status in ['running', 'pending', 'unknown']:
+            reason = 'Finish or stop the active run before rerunning.'
+        elif preamble is None or preamble.get('status') != 'complete':
+            blockers.append(preamble or dict(level=PREAMBLE_LEVEL,
+                                             flavour='POGOS',
+                                             status='not run'))
+        else:
+            level_index = level_order.index(level)
+            if level_index > 0:
+                previous = level_order[level_index - 1]
+                predecessors = [candidate for candidate in stages
+                                if candidate.get('level') == previous]
+                blockers.extend(candidate for candidate in predecessors
+                                if candidate.get('status') != 'complete')
+        if blockers:
+            labels = ['{0}:{1} ({2})'.format(
+                item.get('level'), item.get('flavour'), item.get('status'))
+                for item in blockers]
+            reason = 'Blocked by: ' + ', '.join(labels)
+        stage['rerun'] = dict(available=reason is None,
+                              reason=reason,
+                              blocked_by=[dict(level=item.get('level'),
+                                               flavour=item.get('flavour'),
+                                               status=item.get('status'))
+                                          for item in blockers])
+
+
 # =============================================================================
 # Define functions
 # =============================================================================
@@ -319,9 +369,11 @@ def parse_run(file_path: str) -> Optional[Dict[str, Any]]:
         return None
     start = events[0]
     run_id = os.path.basename(file_path)[:-len('.jsonl')]
-    out: Dict[str, Any] = dict(id=run_id, yaml=start.get('yaml'),
+    source_yaml = start.get('source_yaml') or start.get('yaml')
+    out: Dict[str, Any] = dict(id=run_id, yaml=source_yaml,
+                               source_yaml=source_yaml,
                                yaml_name=os.path.basename(
-                                   str(start.get('yaml'))),
+                                   str(source_yaml)),
                                project=start.get('project'),
                                instmode=start.get('instmode'),
                                host=start.get('host'), pid=start.get('pid'),
@@ -376,8 +428,12 @@ def parse_run(file_path: str) -> Optional[Dict[str, Any]]:
         #   the pogos_run of a pogos_run_demos task after its setup)
         if kind == 'run_start':
             start = event
-            out.update(yaml=event.get('yaml') or out['yaml'],
-                       host=event.get('host'), pid=event.get('pid'),
+            source_yaml = event.get('source_yaml') or event.get('yaml')
+            out.update(yaml=source_yaml or out['yaml'],
+                       source_yaml=source_yaml,
+                       status='running', ended=None, error=None,
+                       current=None, host=event.get('host'),
+                       pid=event.get('pid'),
                        slurm_job=event.get('slurm_job'),
                        log=event.get('log') or out['log'],
                        plot_stream=event.get('plot_stream'),
@@ -470,6 +526,7 @@ def parse_run(file_path: str) -> Optional[Dict[str, Any]]:
         counts = _count(stage['children'])
         stage['leaves_done'] = counts['done']
         stage['leaves_total'] = counts['total']
+    _set_rerun_states(stages, out['status'])
     # where the run is now
     for stage in stages:
         if stage['status'] == 'running':

@@ -13,9 +13,11 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
+import yaml
 
 # the conftest stubs "aperocore" without a package path - let the real
 #   aperocore.gui sub package (stdlib + yaml only) be imported through it
@@ -216,9 +218,10 @@ def test_show_plots_arguments(pogos_path: Path) -> None:
     assert built['lines'][-1].endswith('--showplots=off')
 
 
-def test_apply_show_plots() -> None:
+def test_apply_show_plots(monkeypatch) -> None:
     """--showplots forces every flavour's PLOTS.SHOW (off clears users)."""
     from pogos.core import recipe_helpers
+    monkeypatch.delenv('MPLBACKEND', raising=False)
     logged = []
 
     class _Params(dict):
@@ -235,6 +238,7 @@ def test_apply_show_plots() -> None:
     recipe_helpers.apply_show_plots(params, lambda *a: logged.append(a))
     assert not params['SORBET.PLOTS.SHOW']
     assert params['SOSSISSE.PLOTS.USER_SHOW'] == []
+    assert os.environ['MPLBACKEND'] == 'Agg'
     # without the argument the yaml decides
     params = _Params({'GLOBAL.SHOW_PLOTS': None, 'SORBET.PLOTS.SHOW': True})
     recipe_helpers.apply_show_plots(params, lambda *a: logged.append(a))
@@ -329,6 +333,19 @@ def test_yaml_filter_overlay_is_shared() -> None:
     assert all(control in script for control in
                ['yaml-filter-instrument', 'yaml-filter-mode',
                 'yaml-filter-object', 'yaml-filter-query'])
+
+
+def test_reduction_flavours_share_level_colours() -> None:
+    """Summaries and setup choices reuse the Demos level colour scheme."""
+    static = Path(gui_app.__file__).parent / 'static'
+    script = (static / 'pogos_gui.js').read_text()
+    assert "P.levelPill(P.flavourLevel(step), step)" in script
+    assert 'P.levelPill(level.name, step.name)' in script
+    assert 'P.levelPill(P.flavourLevel(st), st)' in script
+    assert all(kind in script for kind in
+               ["return 'pre'", "return 'extract'", "return 'post'"])
+    assert 'P.refreshSummaryPills();' in script
+    assert 'if (P.run.info) { P.run.renderInfo(); }' in script
 
 
 def test_edit_sections_have_demo_copy_and_delete_controls() -> None:
@@ -772,6 +789,59 @@ def test_app_run_actions(pogos_path: Path, monkeypatch) -> None:
     assert stop['stopped'] == 0
 
 
+def test_flavour_rerun_dependencies() -> None:
+    """Only complete predecessors enable flavour-level rerun actions."""
+    from pogos.gui import status
+    preamble = dict(level='Preamble', flavour='POGOS', status='complete')
+    preextract = dict(level='Pre-extraction', flavour='TSOVORE',
+                      status='failed')
+    extraction = dict(level='Extraction', flavour='SOSSISSE',
+                      status='not run')
+    post = dict(level='Post-extraction', flavour='SORBET', status='not run')
+    stages = [preamble, preextract, extraction, post]
+
+    status._set_rerun_states(stages, 'failed')
+
+    assert preextract['rerun']['available']
+    assert not extraction['rerun']['available']
+    assert extraction['rerun']['blocked_by'][0]['flavour'] == 'TSOVORE'
+    assert not post['rerun']['available']
+    # A user-selected workflow may omit pre-extraction entirely.
+    extraction_only = [dict(preamble), dict(extraction, status='failed'),
+                       dict(post)]
+    status._set_rerun_states(extraction_only, 'failed')
+    assert extraction_only[1]['rerun']['available']
+    assert not extraction_only[2]['rerun']['available']
+
+
+def test_rerun_yaml_selects_only_flavours(pogos_path: Path) -> None:
+    """Temporary reruns preserve paths and toggle only selected RUN keys."""
+    from pogos.gui import rerun
+    source = pogos_path / 'yamls' / 'a.yaml'
+    original = source.read_text()
+    stages = [
+        dict(level='Preamble', flavour='POGOS'),
+        dict(level='Extraction', flavour='SOSSISSE'),
+        dict(level='Post-extraction', flavour='SORBET'),
+    ]
+
+    only = Path(rerun.create_yaml(str(source), stages, 'Post-extraction',
+                                   'SORBET', False))
+    values = yaml.safe_load(only.read_text())
+    assert values['GLOBAL']['DATA_PATH'] == str(pogos_path)
+    assert values['GLOBAL']['PROJECT_NAME'] == 'proj1'
+    assert not values['RUN']['SOSSISSE']
+    assert values['RUN']['SORBET'] == {'WLCA': True, 'SLCA': False}
+    assert Path(tempfile.gettempdir()) in only.parents
+
+    onward = Path(rerun.create_yaml(str(source), stages, 'Extraction',
+                                    'SOSSISSE', True))
+    values = yaml.safe_load(onward.read_text())
+    assert values['RUN']['SOSSISSE']
+    assert values['RUN']['SORBET'] == {'WLCA': True, 'SLCA': False}
+    assert source.read_text() == original
+
+
 def test_app_single_run_actions(pogos_path: Path, monkeypatch) -> None:
     """A row restart affects one yaml and batch-only submits one job."""
     from pogos.core import progress
@@ -816,6 +886,139 @@ def test_app_single_run_actions(pogos_path: Path, monkeypatch) -> None:
         'POST', '/api/pogos/run_action',
         dict(id=run['id'], action='restart'))).body)
     assert done['success'] and queued[-1]['yaml'] == yaml_a
+
+
+def test_status_flavour_rerun_controls() -> None:
+    """Rerun controls are exposed at flavour rows, not sub-steps."""
+    static = Path(gui_app.__file__).parent / 'static'
+    script = (static / 'pogos_gui.js').read_text()
+    assert 'data-row-act="rerun"' in script
+    assert 'data-row-act="rerun_from"' in script
+    assert 'P.status.rerunStage' in script
+    assert 'Run this and following planned flavours' in script
+
+
+def test_app_flavour_rerun_is_dependency_checked(pogos_path: Path,
+                                                monkeypatch) -> None:
+    """The server blocks post-extraction when extraction failed."""
+    from pogos.core import progress
+    monkeypatch.delenv(progress.ENV_FILE, raising=False)
+    yaml_path = str(pogos_path / 'yamls' / 'a.yaml')
+    steps = [list(progress.PREAMBLE_STAGE),
+             ['Extraction', 'SOSSISSE'],
+             ['Post-extraction', 'SORBET']]
+    try:
+        with progress.run(str(pogos_path), yaml_path, 'proj1',
+                          'JWST.NIRISS.SOSS', steps,
+                          [progress.preamble_plan()]):
+            with progress.stage(*progress.PREAMBLE_STAGE):
+                pass
+            with progress.stage('Extraction', 'SOSSISSE'):
+                raise ValueError('extraction failed')
+    except ValueError:
+        pass
+    app = gui_app.PogosGuiApp(str(pogos_path))
+    run = status_mod_list(pogos_path)[0]
+    queued = []
+    monkeypatch.setattr(app, '_queue_local_run', queued.append)
+
+    response = app.handle(_request(
+        'POST', '/api/pogos/run_action',
+        dict(id=run['id'], action='rerun',
+             level='Post-extraction', flavour='SORBET')))
+
+    assert response.code == 400
+    assert 'Extraction:SOSSISSE (failed)' in response.body.decode()
+    assert queued == []
+
+
+def test_app_flavour_rerun_queues_temporary_yaml(pogos_path: Path,
+                                                 monkeypatch) -> None:
+    """A post-extraction failure reruns with only SORBET enabled."""
+    from pogos.core import progress
+    monkeypatch.delenv(progress.ENV_FILE, raising=False)
+    yaml_path = str(pogos_path / 'yamls' / 'a.yaml')
+    steps = [list(progress.PREAMBLE_STAGE),
+             ['Extraction', 'SOSSISSE'],
+             ['Post-extraction', 'SORBET']]
+    try:
+        with progress.run(str(pogos_path), yaml_path, 'proj1',
+                          'JWST.NIRISS.SOSS', steps,
+                          [progress.preamble_plan()]):
+            with progress.stage(*progress.PREAMBLE_STAGE):
+                pass
+            with progress.stage('Extraction', 'SOSSISSE'):
+                pass
+            with progress.stage('Post-extraction', 'SORBET'):
+                raise ValueError('sorbet failed')
+    except ValueError:
+        pass
+    app = gui_app.PogosGuiApp(str(pogos_path))
+    run = status_mod_list(pogos_path)[0]
+    queued = []
+    monkeypatch.setattr(app, '_queue_local_run', queued.append)
+
+    response = app.handle(_request(
+        'POST', '/api/pogos/run_action',
+        dict(id=run['id'], action='rerun',
+             level='Post-extraction', flavour='SORBET')))
+
+    assert response.code == 200
+    temporary = Path(queued[0]['yaml'])
+    values = yaml.safe_load(temporary.read_text())
+    assert values['RUN']['SOSSISSE'] is False
+    assert values['RUN']['SORBET']['WLCA'] is True
+    assert Path(tempfile.gettempdir()) in temporary.parents
+    assert queued[0]['source_yaml'] == str(pogos_path / 'yamls' / 'a.yaml')
+    assert queued[0]['status_file'].endswith(run['id'] + '.jsonl')
+    response_body = json.loads(response.body)
+    assert response_body['success'] and 'yaml' not in response_body
+
+
+def test_partial_rerun_continues_original_status(tmp_path: Path,
+                                                  monkeypatch) -> None:
+    """A temp YAML rerun resumes the selected original status record."""
+    from pogos.core import progress
+    from pogos.gui import status
+    monkeypatch.delenv(progress.ENV_FILE, raising=False)
+    monkeypatch.delenv(progress.ENV_SOURCE_YAML, raising=False)
+    source_yaml = str(tmp_path / 'original.yaml')
+    temporary_yaml = str(tmp_path / 'pogos-rerun-copy.yaml')
+    steps = [list(progress.PREAMBLE_STAGE),
+             ['Extraction', 'SOSSISSE'],
+             ['Post-extraction', 'SORBET']]
+    try:
+        with progress.run(str(tmp_path), source_yaml, 'p', 'M', steps):
+            with progress.stage(*progress.PREAMBLE_STAGE):
+                pass
+            with progress.stage('Extraction', 'SOSSISSE'):
+                pass
+            with progress.stage('Post-extraction', 'SORBET'):
+                raise ValueError('sorbet failed')
+    except ValueError:
+        pass
+    original = status.list_runs(str(tmp_path))[0]
+    record = status.run_path(str(tmp_path), original['id'])
+    monkeypatch.setenv(progress.ENV_FILE, record)
+    monkeypatch.setenv(progress.ENV_SOURCE_YAML, source_yaml)
+
+    with progress.run(str(tmp_path), temporary_yaml, 'p', 'M',
+                      [list(progress.PREAMBLE_STAGE),
+                       ['Post-extraction', 'SORBET']]):
+        with progress.stage(*progress.PREAMBLE_STAGE):
+            pass
+        with progress.stage('Post-extraction', 'SORBET'):
+            pass
+
+    resumed = status.get_run(str(tmp_path), original['id'])
+    assert resumed['status'] == 'complete'
+    assert resumed['yaml'] == source_yaml
+    assert resumed['source_yaml'] == source_yaml
+    assert resumed['yaml_name'] == 'original.yaml'
+    assert len(status.list_runs(str(tmp_path))) == 1
+    statuses = {stage['level']: stage['status'] for stage in resumed['steps']}
+    assert statuses['Extraction'] == 'complete'
+    assert statuses['Post-extraction'] == 'complete'
 
 
 def test_retry_all_batch_only(pogos_path: Path, monkeypatch) -> None:

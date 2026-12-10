@@ -158,6 +158,9 @@ def apply_show_plots(params, logger) -> None:
         return
     source = __name__ + '.apply_show_plots'
     show = choice == 'on'
+    if not show:
+        # Select a non-GUI backend before lazy-loaded modules import pyplot.
+        os.environ['MPLBACKEND'] = 'Agg'
     # only the flavours present in this yaml
     for key in SHOW_PLOT_KEYS:
         if key in params:

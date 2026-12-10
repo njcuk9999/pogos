@@ -18,6 +18,120 @@ var P = {path: null, yamls: [], params: {}, extraYamls: []};
 /* ---- helpers ------------------------------------------------------------ */
 P.$ = function (id) { return document.getElementById(id); };
 
+P.levelKind = function (level) {
+    // CSS colour name shared with the Demos catalog
+    if (level === 'Pre-extraction') { return 'pre'; }
+    if (level === 'Extraction') { return 'extract'; }
+    if (level === 'Post-extraction') { return 'post'; }
+    return '';
+};
+
+P.flavourLevel = function (name) {
+    // flavour metadata is loaded with the parameter descriptions
+    var flavours = (P.docs && P.docs.flavours) || [];
+    for (var fi = 0; fi < flavours.length; fi++) {
+        if (flavours[fi].name === name) { return flavours[fi].level; }
+    }
+    // setup choices are useful while the slower parameter probe is loading
+    var instruments = (P.setup && P.setup.choices || {}).instruments || [];
+    for (var ii = 0; ii < instruments.length; ii++) {
+        var modes = instruments[ii].modes || [];
+        for (var mi = 0; mi < modes.length; mi++) {
+            var levels = modes[mi].levels || [];
+            for (var li = 0; li < levels.length; li++) {
+                var steps = levels[li].steps || [];
+                for (var si = 0; si < steps.length; si++) {
+                    if (steps[si].name === name) { return levels[li].name; }
+                }
+            }
+        }
+    }
+    return '';
+};
+
+P.levelPill = function (level, label) {
+    var kind = P.levelKind(level);
+    var classes = kind ? ' pill demo-level-pill demo-level-' + kind :
+        ' pill ok';
+    return '<span class="' + classes.trim() + '">' + GUI.esc(label) +
+        '</span>';
+};
+
+P.cycleTableSort = function (sort, key) {
+    if (sort.key !== key) { return {key: key, asc: true}; }
+    return sort.asc ? {key: key, asc: false} : {key: null, asc: true};
+};
+
+P.updateSortHeads = function (selector, sort) {
+    document.querySelectorAll(selector).forEach(function (button) {
+        var active = button.getAttribute('data-sort-key') === sort.key;
+        var mark = button.querySelector('.pm-sort-mark');
+        button.parentNode.setAttribute('aria-sort', active ?
+            (sort.asc ? 'ascending' : 'descending') : 'none');
+        button.title = active ? (sort.asc ? 'Sort descending; third click ' +
+            'removes sorting' : 'Remove sorting') : 'Sort ascending';
+        if (mark) { mark.innerHTML = active ? (sort.asc ? '&uarr;' :
+            '&darr;') : ''; }
+    });
+};
+
+P.fillSelectFilter = function (select, values, selected) {
+    var unique = [];
+    values.forEach(function (value) {
+        if (value && unique.indexOf(value) < 0) { unique.push(value); }
+    });
+    unique.sort(function (a, b) { return a.localeCompare(b); });
+    select.innerHTML = '<option value="">All</option>' + unique.map(
+        function (value) {
+            return '<option value="' + GUI.esc(value) + '">' +
+                GUI.esc(value) + '</option>';
+        }).join('');
+    select.value = unique.indexOf(selected) >= 0 ? selected : '';
+};
+
+P.filteredTableRows = function (rows, filters, valueFor) {
+    return rows.filter(function (row) {
+        return Object.keys(filters).every(function (key) {
+            var wanted = String(filters[key] || '').trim().toLowerCase();
+            if (!wanted) { return true; }
+            var values = valueFor(row, key);
+            if (!Array.isArray(values)) { values = [values]; }
+            return values.some(function (value) {
+                return String(value || '').toLowerCase().indexOf(wanted) >= 0;
+            });
+        });
+    });
+};
+
+P.sortTableRows = function (rows, sort, valueFor) {
+    if (!sort.key) { return rows; }
+    return rows.slice().sort(function (left, right) {
+        var avalue = valueFor(left, sort.key);
+        var bvalue = valueFor(right, sort.key);
+        var order;
+        if (typeof avalue === 'number' || typeof bvalue === 'number') {
+            order = Number(avalue || 0) - Number(bvalue || 0);
+        } else {
+            order = String(avalue || '').localeCompare(String(bvalue || ''),
+                                                       undefined,
+                                                       {numeric: true});
+        }
+        return sort.asc ? order : -order;
+    });
+};
+
+P.refreshSummaryPills = function () {
+    var summaries = [
+        ['edit-summary', P.edit && P.edit.path],
+        ['run-summary', P.$('run-select') && P.$('run-select').value],
+        ['act-summary', P.$('act-select') && P.$('act-select').value]
+    ];
+    summaries.forEach(function (item) {
+        var holder = P.$(item[0]);
+        if (holder && item[1]) { holder.innerHTML = P.pills(P.summaryOf(item[1])); }
+    });
+};
+
 P.debounce = function (fn, ms) {
     // call fn once, ms after the last call
     var timer = null;
@@ -41,7 +155,7 @@ P.pills = function (summary) {
     if (summary.project) { html += ' <span class="pill">project: ' +
         GUI.esc(summary.project) + '</span>'; }
     (summary.steps || []).forEach(function (step) {
-        html += ' <span class="pill ok">' + GUI.esc(step) + '</span>';
+        html += ' ' + P.levelPill(P.flavourLevel(step), step);
     });
     if (summary.version) { html += ' <span class="pill">v' +
         GUI.esc(summary.version) + '</span>'; }
@@ -380,6 +494,8 @@ P.loadParams = function () {
         P.params = data.params || {};
         P.docs.flavours = data.flavours || [];
         P.copyRequirements = data.copy_requirements || [];
+        P.refreshSummaryPills();
+        if (P.run.info) { P.run.renderInfo(); }
         if (P.edit.outline) { P.edit.renderForm(); }
         if (GUI.currentTab === 'docs') { P.docs.renderList(); }
     }).catch(function (err) { console.log('param info: ' + err.message); });
@@ -478,6 +594,7 @@ P.setup = {choices: null, demos: [], demoKey: '', autoProject: null,
 P.setup.init = function () {
     GUI.get('api/pogos/setup_choices').then(function (data) {
         P.setup.choices = data;
+        P.refreshSummaryPills();
         // restore the last instrument / mode (if any)
         var wanted = GUI.recall('setup-mode', null);
         var inst = null;
@@ -721,7 +838,8 @@ P.setup.renderSteps = function () {
                 GUI.esc(step.name) + '"><input type="' + type + '" name="' +
                 name + '" value="' + GUI.esc(step.name) + '"' +
                 (chosen.indexOf(step.name) >= 0 ? ' checked' : '') +
-                '><span><span class="choice-title">' + GUI.esc(step.name) +
+                '><span><span class="choice-title">' +
+                P.levelPill(level.name, step.name) +
                 '</span><span class="choice-desc">option ' + step.number +
                 '</span></span></label>';
         });
@@ -2469,8 +2587,8 @@ P.run.renderInfo = function () {
                   'version - needs Accept old</span>') + '</div>');
     html += tile('Flavours', (sum.steps || []).length ?
                  (sum.steps || []).map(function (st) {
-                     return '<span class="pill ok">' + GUI.esc(st) +
-                         '</span>'; }).join(' ') :
+                     return P.levelPill(P.flavourLevel(st), st);
+                 }).join(' ') :
                  '<span class="pill bad">no steps enabled</span>');
     html += tile('Data path', code(sum.data_path));
     if (demo) {
@@ -3972,11 +4090,15 @@ P.status.renderRun = function () {
             stage.started ? 'POGOS PROGRESS | ' + stage.level + ' | ' +
             stage.flavour + ' | start' : null});
         var stageRow = P.status.rowNodes.length - 1;
+        var blocked = stage.status === 'not run' && stage.rerun &&
+            stage.rerun.reason;
         rows.push('<tr class="status-row st-flavour-row ' +
             GUI.esc(stage.status) + '"><td><b>' +
             GUI.esc(stage.flavour) + '</b>' + (stage.error ? '<div ' +
             'class="small st-error">' + GUI.esc(stage.error) + '</div>' :
-            '') + (stage.children.length ? '' : ' <span class="muted ' +
+            '') + (blocked ? '<div class="small st-error">' +
+            GUI.esc(stage.rerun.reason) + '</div>' : '') +
+            (stage.children.length ? '' : ' <span class="muted ' +
             'small">' + (stage.status === 'pending' &&
             run.status === 'running' ? '(its steps are listed once the ' +
             'preamble has planned them)' : '(no steps declared for this ' +
@@ -4021,6 +4143,8 @@ P.status.renderRun = function () {
                 P.status.showDoc(row.stage, row.node);
             } else if (act === 'plots') {
                 P.status.showPlots(row.stage, row.node);
+            } else if (act === 'rerun' || act === 'rerun_from') {
+                P.status.rerunStage(row.stage, act);
             }
         };
     });
@@ -4038,14 +4162,51 @@ P.status.actionsCell = function (index, started, node) {
         return '<button class="small st-slot" disabled>' + label +
             '</button>';
     };
+    var row = P.status.rowNodes[index];
+    var rerun = '';
+    if (!node && row && row.stage && row.stage.rerun) {
+        var enabled = row.stage.rerun.available;
+        var reason = row.stage.rerun.reason || 'Run this flavour only';
+        rerun = '<button class="small" data-row-act="rerun" data-row="' +
+            index + '"' + (enabled ? '' : ' disabled') + ' title="' +
+            GUI.esc(enabled ? reason : reason) + '">Run this</button>' +
+            '<button class="small" data-row-act="rerun_from" data-row="' +
+            index + '"' + (enabled ? '' : ' disabled') + ' title="' +
+            GUI.esc(enabled ? 'Run this and following planned flavours' :
+                     reason) + '">From here</button>';
+    }
     var html = (started ? btn('log', 'Log', 'Open the log at this step') :
                 none('Log')) +
         (node && (node.src_file || node.func) ?
          btn('code', 'Code', 'The code of this step') : none('Code')) +
         (node && (node.desc || node.func) ?
          btn('doc', 'Doc', 'What this step does') : none('Doc')) +
-        P.status.plotsButton(index);
+        P.status.plotsButton(index) + rerun;
     return '<td class="st-actions nowrap">' + html + '</td>';
+};
+
+P.status.rerunStage = function (stage, action) {
+    var run = P.status.run;
+    var fromHere = action === 'rerun_from';
+    var batch = P.run.batchOnly();
+    var scope = fromHere ? ' and every following planned flavour' : '';
+    var title = 'Run flavour' + (batch ? ' via batch' : '');
+    var body = 'Run <b>' + GUI.esc(stage.level) + ' / ' +
+        GUI.esc(stage.flavour) + '</b>' + scope + '?<br><span class="muted">' +
+        'Earlier flavours are not rerun. The project paths and edited yaml ' +
+        'remain unchanged, and the existing run record is updated.</span>';
+    GUI.confirm(title, body, 'Run').then(function (ok) {
+        if (!ok) { return; }
+        GUI.post('api/pogos/run_action', {
+            id: run.id, action: action, level: stage.level,
+            flavour: stage.flavour, batch_only: batch
+        }).then(function (res) {
+            GUI.toast(res.message, 'ok', 7000);
+            if (!batch) { GUI.consoles.run.focus(); }
+            P.status.refresh();
+            GUI.refreshState();
+        }).catch(GUI.fail);
+    });
 };
 
 /* ---- the figures of a step (Plots buttons) ---- */
@@ -4272,7 +4433,8 @@ P.status.removeSelected = function () {
    Plot stream (figures runs show, streamed instead of plot windows)
    ========================================================================== */
 /* ---- Plots home: one row per project (Stream / On disk buttons) ---- */
-P.plotsHome = {loading: false, key: null};
+P.plotsHome = {loading: false, key: null,
+              sort: {key: null, asc: true}, filters: {}};
 // the key of streams without a project (yaml without PROJECT_NAME)
 P.plotsHome.NONE = '';
 
@@ -4396,16 +4558,61 @@ P.plotsHome.rows = function () {
         .sort(function (a, b) { return (b.latest || 0) - (a.latest || 0); });
 };
 
+P.plotsHome.filterValue = function (row, key) {
+    if (key === 'name') { return P.plotsHome.label(row.name); }
+    if (key === 'flavours') { return row.modules; }
+    if (key === 'streams') { return row.streams; }
+    if (key === 'disk') { return row.disk; }
+    if (key === 'latest') {
+        return row.latest ? GUI.fmtTime(row.latest) + ' ' +
+            GUI.fmtAge(row.latest) : '';
+    }
+    return '';
+};
+
+P.plotsHome.sortValue = function (row, key) {
+    if (key === 'latest') { return row.latest || 0; }
+    if (key === 'streams' || key === 'disk') { return row[key]; }
+    if (key === 'flavours') { return row.modules.join(' '); }
+    return P.plotsHome.label(row.name);
+};
+
+P.plotsHome.resetTable = function () {
+    P.plotsHome.sort = {key: null, asc: true};
+    P.plotsHome.filters = {};
+    P.$('plots-home-filter').value = '';
+    document.querySelectorAll('[data-plots-filter]').forEach(function (el) {
+        el.value = '';
+    });
+    P.plotsHome.key = null;
+    P.plotsHome.render();
+};
+
 P.plotsHome.render = function () {
     var holder = P.$('plots-home-list');
     var rows = P.plotsHome.rows();
+    var flavour = P.$('plots-home-filter-flavours');
+    var flavours = [];
+    rows.forEach(function (row) { flavours = flavours.concat(row.modules); });
+    P.fillSelectFilter(flavour, flavours,
+                       P.plotsHome.filters.flavours || '');
     var filter = P.$('plots-home-filter').value.trim().toLowerCase();
     var shown = rows.filter(function (r) {
         return !filter || P.plotsHome.label(r.name).toLowerCase()
             .indexOf(filter) >= 0;
     });
-    P.$('plots-home-note').textContent = (filter ? shown.length + ' of ' :
-        '') + rows.length + ' project(s) with plots, newest first';
+    shown = P.filteredTableRows(shown, P.plotsHome.filters,
+                                P.plotsHome.filterValue);
+    shown = P.sortTableRows(shown, P.plotsHome.sort,
+                            P.plotsHome.sortValue);
+    var sorted = P.plotsHome.sort.key ? ', sorted by ' +
+        P.plotsHome.sort.key : ', newest first';
+    P.$('plots-home-note').textContent = (filter ||
+        Object.keys(P.plotsHome.filters).some(function (key) {
+            return P.plotsHome.filters[key];
+        }) ? shown.length + ' of ' : '') + rows.length +
+        ' project(s) with plots' + sorted;
+    P.updateSortHeads('[data-plots-sort]', P.plotsHome.sort);
     var key = JSON.stringify(shown);
     if (key === P.plotsHome.key) { return; }
     P.plotsHome.key = key;

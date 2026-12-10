@@ -35,6 +35,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -48,10 +49,12 @@ from aperocore.gui import slurm as gui_slurm
 from aperocore.gui import webapp
 
 from pogos.core import base as pogos_base
+from pogos.core import progress as pogos_progress
 from pogos.gui import commands
 from pogos.gui import downloads as gui_downloads
 from pogos.gui import layout
 from pogos.gui import probe
+from pogos.gui import rerun as gui_rerun
 from pogos.gui import status as run_status
 
 # =============================================================================
@@ -811,8 +814,12 @@ class PogosGuiApp(webapp.GuiApp):
                 os.path.basename(item['yaml']), error), 'actions')
             self._retry_next()
             return
-        built['env'] = dict(built['env'], **self.stream_env(item['yaml'],
+        stream_yaml = item.get('source_yaml') or item['yaml']
+        built['env'] = dict(built['env'], **self.stream_env(stream_yaml,
                                                              'local'))
+        if item.get('status_file'):
+            built['env'][pogos_progress.ENV_FILE] = item['status_file']
+            built['env'][pogos_progress.ENV_SOURCE_YAML] = stream_yaml
         self._start('run', 'run', built, on_done=self._retry_next)
 
     def _run_process(self, run: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -879,6 +886,58 @@ class PogosGuiApp(webapp.GuiApp):
             return webapp.Response.error('unknown run', 404)
         action = str(request.arg('action', ''))
         active = run['status'] in ['running', 'pending', 'unknown']
+        if action in ['rerun', 'rerun_from']:
+            if active:
+                return webapp.Response.error('Finish or stop the active run '
+                                             'before rerunning a flavour.')
+            level = str(request.arg('level', ''))
+            flavour = str(request.arg('flavour', ''))
+            stage = next((item for item in run.get('steps') or []
+                          if item.get('level') == level
+                          and item.get('flavour') == flavour), None)
+            if stage is None:
+                return webapp.Response.error('Unknown flavour stage: {0} / '
+                                             '{1}'.format(level, flavour))
+            rerun = stage.get('rerun') or dict()
+            if not rerun.get('available', False):
+                return webapp.Response.error(rerun.get(
+                    'reason', 'This flavour is not available for rerun.'))
+            yaml_path = run.get('source_yaml') or run.get('yaml')
+            if not yaml_path or not os.path.isfile(str(yaml_path)):
+                return webapp.Response.error('The source yaml no longer '
+                                             'exists; cannot rerun.')
+            try:
+                temporary = gui_rerun.create_yaml(
+                    str(yaml_path), run.get('steps') or [], level, flavour,
+                    action == 'rerun_from')
+            except (OSError, ValueError) as error:
+                return webapp.Response.error(str(error))
+            source_yaml = run.get('yaml')
+            form = dict(yaml=temporary, source_yaml=source_yaml,
+                        status_file=run_status.run_path(path, run['id']),
+                        accept_old=bool(run.get('accept_old')),
+                        stream_plots=True)
+            mode = (f'from {flavour} onward' if action == 'rerun_from'
+                    else flavour)
+            if bool(request.arg('batch_only', False)):
+                form.update(submit=True,
+                            template=(self._run_process(run) or {}).get(
+                                'template') or 'default')
+                result = self.batch_job(form)
+                if not result.get('success'):
+                    shutil.rmtree(os.path.dirname(temporary),
+                                  ignore_errors=True)
+                    return webapp.Response.error(result.get(
+                        'message', 'Flavour rerun failed'))
+                message = ('Submitted flavour rerun ({0}) via batch: {1}'
+                           .format(mode, run.get('yaml_name')))
+            else:
+                self._queue_local_run(form)
+                message = 'Queued flavour rerun ({0}): {1}'.format(
+                    mode, run.get('yaml_name'))
+            self.state.add_message(message, 'run')
+            self.state.bump()
+            return webapp.Response.json(dict(success=True, message=message))
         if action == 'remove':
             removed = run_status.remove_runs(path, [run['id']])
             if not removed:
@@ -1700,11 +1759,16 @@ class PogosGuiApp(webapp.GuiApp):
             # never open plot windows on a compute node
             env = dict(MPLBACKEND='Agg')
         elif not form.get('preview', False):
-            env = self.stream_env(str(form.get('yaml')), 'batch')
+            stream_yaml = str(form.get('source_yaml') or form.get('yaml'))
+            env = self.stream_env(stream_yaml, 'batch')
         else:
             env = {STREAM_ENV: '<stream folder>', 'MPLBACKEND':
                    STREAM_BACKEND}
         env['POGOS_RUN_LOG'] = log_path
+        if form.get('status_file'):
+            env[pogos_progress.ENV_FILE] = str(form['status_file'])
+            env[pogos_progress.ENV_SOURCE_YAML] = str(
+                form.get('source_yaml') or form.get('yaml'))
         exports = ['export {0}={1}'.format(key, shlex.quote(value))
                    for key, value in env.items()]
         lines = exports + lines
@@ -1733,9 +1797,11 @@ class PogosGuiApp(webapp.GuiApp):
         proc_id = gui_procs.register(self.proc_dir(), 'batch', label,
                                      **rkwargs)
         # what "Retry all failed" needs to submit this run again
-        gui_procs.update(self.proc_dir(), proc_id,
-                         yaml=str(form.get('yaml')), template=template_name,
-                         accept_old=bool(form.get('accept_old', False)))
+        gui_procs.update(
+            self.proc_dir(), proc_id,
+            yaml=str(form.get('source_yaml') or form.get('yaml')),
+            template=template_name,
+            accept_old=bool(form.get('accept_old', False)))
         out.update(job_id=job_id,
                    message='Submitted Slurm job {0} ({1})'.format(
                        job_id, os.path.basename(script)))

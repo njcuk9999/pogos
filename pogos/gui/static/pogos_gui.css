@@ -447,6 +447,10 @@ input[data-param], select[data-param], textarea[data-param] { cursor: auto; }
     border-top: 2px solid var(--border); }
 .status-steps tr.st-flavour-row td:first-child { padding-left: 14px; }
 .status-steps tr.status-row.running td { background: rgba(42,125,225,0.08); }
+.status-steps tr.status-row.not.run td { color: var(--muted);
+    border-top-color: rgba(218,54,51,0.35); }
+.status-steps tr.st-flavour-row.not.run td:first-child {
+    box-shadow: inset 3px 0 var(--danger); }
 .status-steps tr.st-step td { padding-top: 3px; padding-bottom: 3px; }
 /* the whole row lights up under the mouse (to hit the right row button) */
 .status-steps tr.status-row:hover td { background: var(--row-hover);

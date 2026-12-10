@@ -55,6 +55,8 @@ ENV_GUI_LOG = 'APEROCORE_GUI_JOB_LOG'
 # set when the run accepts a yaml from an older POGOS version (retries
 #   of the run need it again)
 ENV_ACCEPT_OLD = 'POGOS_ACCEPT_OLD_YAML'
+# original yaml used to launch a temporary partial-rerun yaml
+ENV_SOURCE_YAML = 'POGOS_RERUN_SOURCE_YAML'
 # the folder figures are streamed to (aperocore.gui.mpl_stream)
 ENV_PLOT_STREAM = 'APEROCORE_PLOT_STREAM_DIR'
 # the marker printed in the log for every step event
@@ -208,6 +210,7 @@ def start_run(data_path: Optional[str], yaml_file: str, project: Any,
     with _LOCK:
         _RUN = run
     run.write('run_start', yaml=os.path.realpath(yaml_file),
+              source_yaml=os.environ.get(ENV_SOURCE_YAML),
               project=project, instmode=instmode, steps=steps,
               pid=os.getpid(), host=socket.gethostname(),
               log=os.environ.get(ENV_LOG) or os.environ.get(ENV_GUI_LOG),

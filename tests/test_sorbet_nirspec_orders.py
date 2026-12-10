@@ -98,6 +98,28 @@ def test_bin_spectrum_conserves_flux_with_fractional_overlap():
     assert np.all(actual_errors < 0.1)
 
 
+def test_bin_spectrum_accepts_padded_descending_wavelengths():
+    """Sort SOSS-style descending grids after removing padded columns."""
+    science = load_functions('sorbet/general/science.py', ['bin_spectrum'])
+    wavelength = np.linspace(1.2, 0.9, 301)
+    wavegrid = np.vstack([
+        np.concatenate(([np.nan, np.nan], wavelength)),
+        np.concatenate((wavelength, [np.nan, np.nan])),
+    ])
+    spectra = np.full(wavegrid.shape, 2.0)
+    errors = np.full(wavegrid.shape, 0.1)
+
+    outputs = science.bin_spectrum(wavegrid, spectra, errors, res=100,
+                                   binning_wavemin=1.01,
+                                   binning_wavemax=1.04)
+    _, actual_flux, actual_errors = outputs
+
+    np.testing.assert_allclose(actual_flux, 2.0, rtol=1e-12)
+    np.testing.assert_allclose(actual_flux[0], actual_flux[1], rtol=1e-12)
+    assert np.all(actual_errors > 0)
+    assert np.all(actual_errors < 0.1)
+
+
 @pytest.mark.parametrize('trace', [1, 2, 3])
 @pytest.mark.parametrize('numbered', [False, True])
 @pytest.mark.parametrize('mode', ['JWST.NIRSPEC.G395H', 'GENERIC.MODE'])

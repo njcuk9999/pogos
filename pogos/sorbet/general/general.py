@@ -620,7 +620,7 @@ def _run_sorbet_slcta(params: ParamDict):
             # make sure we don't have a whole row of nans
             if np.isnan(data_table['RelFlux']).all():
                 msg = f'Wavelength bin {wb + 1}/{nbin} is empty, skipping...'
-                misc.printc(msg, msg_type='warning')
+                WLOG(params, 'warning', msg)
                 gprogress.end('skipped')
                 continue
             # -----------------------------------------------------------------

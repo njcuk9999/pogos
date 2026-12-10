@@ -286,8 +286,9 @@ def bin_spectrum(wavegrid: np.ndarray, spec_in: np.ndarray,
     """
     Flux-conserving logarithmic rebinning of time-series spectra.
 
-    Each integration may have its own strictly increasing wavelength grid.
-    Incomplete output bins and bins without valid flux/error inputs are NaN.
+    Each integration may have its own padded or reversed wavelength grid.
+    Finite wavelengths are sorted before rebinning. Partially masked bins use
+    their valid overlap, while bins without valid flux/error inputs are NaN.
 
     :param wavegrid: input wavelengths with shape (epochs, wavelengths)
     :param spec_in: input flux densities with the same shape
@@ -361,17 +362,26 @@ def bin_spectrum(wavegrid: np.ndarray, spec_in: np.ndarray,
     err_bin = np.full((n_spec, n_bins), np.nan)
     # Rebin each integration independently because its pixel edges may differ.
     for index in range(n_spec):
-        wave = wavelength[index]
-        # Non-finite wavelength values cannot define safe pixel boundaries.
-        if not np.all(np.isfinite(wave)):
+        row_wave = wavelength[index]
+        finite_wave = np.isfinite(row_wave)
+        if np.count_nonzero(finite_wave) < 2:
             continue
+        # FITS products commonly pad unused detector pixels with NaNs. A SOSS
+        # extraction can also store its valid wavelength samples in reverse.
+        wave = row_wave[finite_wave]
+        row_spectra = spectra[index, finite_wave]
+        row_errors = errors[index, finite_wave]
+        order = np.argsort(wave)
+        wave = wave[order]
+        row_spectra = row_spectra[order]
+        row_errors = row_errors[order]
         if np.any(np.diff(wave) <= 0):
-            msg = ('Wavelength grid for integration {0} is not strictly '
-                   'increasing.'.format(index))
+            msg = ('Wavelength grid for integration {0} contains duplicate '
+                   'finite wavelengths.'.format(index))
             raise ValueError(msg)
         # Convert wavelength samples to pixel intervals. Endpoint intervals
         # are extrapolated using the first and last neighboring spacing.
-        input_edges = np.empty(n_wave + 1, dtype=float)
+        input_edges = np.empty(len(wave) + 1, dtype=float)
         input_edges[1:-1] = 0.5 * (wave[:-1] + wave[1:])
         input_edges[0] = wave[0] - 0.5 * (wave[1] - wave[0])
         input_edges[-1] = wave[-1] + 0.5 * (wave[-1] - wave[-2])
@@ -385,32 +395,30 @@ def bin_spectrum(wavegrid: np.ndarray, spec_in: np.ndarray,
             overlap = np.maximum(0.0, overlap_width)
             # Only finite, positive-uncertainty pixels can be propagated.
             overlap_positive = overlap > 0
-            finite_flux = np.isfinite(spectra[index])
-            finite_error = np.isfinite(errors[index])
-            positive_error = errors[index] > 0
+            finite_flux = np.isfinite(row_spectra)
+            finite_error = np.isfinite(row_errors)
+            positive_error = row_errors > 0
             valid = (overlap_positive & finite_flux & finite_error
                      & positive_error)
             if not np.any(valid):
                 continue
-            # Reject partial bins rather than interpreting incomplete coverage
-            # as a full-bin average. Tolerance covers floating-point roundoff.
+            # Normalize by the valid covered width. This preserves full-bin
+            # flux conservation and permits detector masks or bad-pixel gaps.
             valid_overlap = overlap[valid]
             coverage = np.sum(valid_overlap)
-            if coverage < bin_widths[output_index] * 0.999:
+            if coverage <= 0:
                 continue
-            # Flux density is integrated with overlap weights, then normalized
-            # by the complete output-bin width to conserve flux.
-            valid_flux = spectra[index, valid]
+            valid_flux = row_spectra[valid]
             weighted_flux = valid_flux * valid_overlap
             flux_integral = np.sum(weighted_flux)
-            flux_value = flux_integral / bin_widths[output_index]
+            flux_value = flux_integral / coverage
             flux_bin[index, output_index] = flux_value
             # Independent variances add after weighting. The square root is
             # taken only after the complete variance sum.
-            valid_error = errors[index, valid]
+            valid_error = row_errors[valid]
             weighted_error = valid_error * valid_overlap
             variance = np.sum(weighted_error ** 2)
-            error_value = np.sqrt(variance) / bin_widths[output_index]
+            error_value = np.sqrt(variance) / coverage
             err_bin[index, output_index] = error_value
     # -------------------------------------------------------------------------
     # Keep the optional center/edge tuple expected by SORBET plotting and LD.
