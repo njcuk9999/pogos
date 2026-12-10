@@ -505,7 +505,20 @@ P.paramMeta = function (info) {
     // "type: str | default: None | options: a, b" line of a constant
     if (!info) { return ''; }
     var parts = [];
-    if (info.dtype) { parts.push('type: ' + info.dtype); }
+    if (info.dtype) {
+        var dtype = info.dtype;
+        if (info.dtypei) { dtype += '[' + info.dtypei + ']'; }
+        parts.push('type: ' + dtype);
+    }
+    if (info.length !== null && info.length !== undefined) {
+        parts.push('length: ' + info.length);
+    }
+    if (info.minimum !== null && info.minimum !== undefined) {
+        parts.push('min: ' + info.minimum);
+    }
+    if (info.maximum !== null && info.maximum !== undefined) {
+        parts.push('max: ' + info.maximum);
+    }
     parts.push('default: ' + (info.default === null ? 'None' :
         (typeof info.default === 'object' ? JSON.stringify(info.default) :
          String(info.default))));
@@ -1134,7 +1147,7 @@ P.setup.done = function (job) {
    ========================================================================== */
 P.edit = {path: null, original: '', text: '', mtime: null, outline: null,
           edits: {}, view: 'form', openSecs: {}, added: {}, mode: null,
-          target: null, guidedKeys: {}};
+          target: null, guidedKeys: {}, validation: {}, validationSeq: {}};
 P.copyRequirements = [];
 
 P.edit.init = function () {
@@ -1239,6 +1252,8 @@ P.edit.load = function (path) {
         P.edit.target = null;
         P.edit.openSecs = {};
         P.edit.guidedKeys = {};
+        P.edit.validation = {};
+        P.edit.validationSeq = {};
         P.$('edit-card').style.display = 'none';
         P.$('edit-workflow').style.display = '';
         P.edit.resetWorkflow();
@@ -1402,16 +1417,22 @@ P.edit.currentText = function () {
     var edits = Object.keys(P.edit.edits).map(function (line) {
         return P.edit.edits[line];
     });
+    var applied;
     if (P.edit.view === 'raw' || edits.length === 0) {
-        return Promise.resolve(P.edit.text);
+        applied = Promise.resolve(P.edit.view === 'raw' ?
+                                  P.$('edit-raw').value : P.edit.text);
+    } else {
+        applied = GUI.post('api/yaml/apply', {text: P.edit.text, edits: edits})
+            .then(function (res) {
+                if (res.errors.length) {
+                    GUI.toast(res.errors.join('\n'), 'bad');
+                }
+                return res.text;
+            });
     }
-    return GUI.post('api/yaml/apply', {text: P.edit.text, edits: edits})
-        .then(function (res) {
-            if (res.errors.length) {
-                GUI.toast(res.errors.join('\n'), 'bad');
-            }
-            return res.text;
-        });
+    return applied.then(function (text) {
+        return GUI.post('api/pogos/yaml_order', {text: text});
+    }).then(function (res) { return res.text; });
 };
 
 P.edit.setView = function (view) {
@@ -1459,19 +1480,97 @@ P.edit.updateDirty = function () {
 P.edit.nodeValue = function (node) {
     // the (possibly edited) value of a node for the form
     var edit = P.edit.edits[node.line];
-    if (edit) { return edit.items ? edit.items.join('\n') : edit.value; }
+    if (edit && Object.prototype.hasOwnProperty.call(edit, 'items')) {
+        return edit.items ? edit.items.join('\n') : '';
+    }
+    if (edit) { return edit.value; }
     return node.kind === 'list' ? node.items.join('\n') : node.value;
+};
+
+P.edit.listItems = function (node) {
+    var edit = P.edit.edits[node.line];
+    if (edit && Object.prototype.hasOwnProperty.call(edit, 'items')) {
+        return edit.items ? edit.items.slice() : [];
+    }
+    if (node.kind === 'list') { return node.items.slice(); }
+    if (node.flow_items !== null && node.flow_items !== undefined) {
+        return node.flow_items.slice();
+    }
+    return [];
+};
+
+P.edit.collectionChildren = function (node) {
+    var key = node.path.join('.');
+    return P.edit.outline.nodes.filter(function (child) {
+        return child.line > node.line && child.path.length > node.path.length &&
+            child.path.slice(0, node.path.length).join('.') === key;
+    });
+};
+
+P.edit.dictItems = function (node) {
+    var edit = P.edit.edits[node.line];
+    if (edit && Object.prototype.hasOwnProperty.call(edit, 'mapping')) {
+        return edit.mapping ? edit.mapping.slice() : [];
+    }
+    return P.edit.collectionChildren(node).filter(function (child) {
+        return child.path.length === node.path.length + 1;
+    }).map(function (child) {
+        var value = child.value;
+        if (child.kind === 'list') { value = '[' + child.items.join(', ') + ']'; }
+        if (child.kind === 'map') { value = '{}'; }
+        return {key: child.key, value: value};
+    });
+};
+
+P.edit.listEntryHtml = function (value) {
+    return '<div class="yf-list-entry"><input type="text" value="' +
+        GUI.esc(value) + '" data-collection-value spellcheck="false" ' +
+        'placeholder="YAML value"><button type="button" class="yf-entry-remove" ' +
+        'data-collection-remove title="Remove value">&#10005;</button></div>';
+};
+
+P.edit.dictEntryHtml = function (entry) {
+    return '<div class="yf-dict-entry"><input type="text" value="' +
+        GUI.esc(entry.key || '') + '" data-collection-key spellcheck="false" ' +
+        'placeholder="Key"><input type="text" value="' +
+        GUI.esc(entry.value || '') + '" data-collection-value ' +
+        'spellcheck="false" placeholder="YAML value"><button type="button" ' +
+        'class="yf-entry-remove" data-collection-remove ' +
+        'title="Remove key/value pair">&#10005;</button></div>';
+};
+
+P.edit.listHtml = function (node) {
+    var items = P.edit.listItems(node);
+    var rows = (items.length ? items : ['']).map(P.edit.listEntryHtml).join('');
+    return '<div class="yf-collection yf-list" data-collection-line="' +
+        node.line + '" data-collection-kind="list"><div class="yf-entries">' +
+        rows + '</div><button type="button" class="small yf-entry-add" ' +
+        'data-collection-add="list">+ Add value</button><div ' +
+        'class="yf-validation" role="alert"></div></div>';
+};
+
+P.edit.dictHtml = function (node) {
+    var items = P.edit.dictItems(node);
+    var rows = (items.length ? items : [{key: '', value: ''}])
+        .map(P.edit.dictEntryHtml).join('');
+    return '<div class="yf-collection yf-dict" data-collection-line="' +
+        node.line + '" data-collection-kind="dict"><div class="yf-entries">' +
+        rows + '</div><button type="button" class="small yf-entry-add" ' +
+        'data-collection-add="dict">+ Add key/value pair</button><div ' +
+        'class="yf-validation" role="alert"></div></div>';
 };
 
 P.edit.inputHtml = function (node, choices) {
     // the editor widget of one node (choices = allowed values or null)
+    var key = node.path.join('.');
+    var info = P.params[key] || {};
     var value = P.edit.nodeValue(node);
     var attrs = ' data-line="' + node.line + '"';
-    if (node.kind === 'list') {
-        return '<textarea' + attrs + ' rows="' +
-            Math.min(8, Math.max(2, node.items.length + 1)) + '" ' +
-            'placeholder="one item per line">' + GUI.esc(value) +
-            '</textarea>';
+    if (info.dtype === 'list' || node.kind === 'list') {
+        return P.edit.listHtml(node);
+    }
+    if (info.dtype === 'dict') {
+        return P.edit.dictHtml(node);
     }
     if (node.kind !== 'scalar') {
         return '<div class="yf-readonly">(' + GUI.esc(node.kind) + ' - edit ' +
@@ -1535,7 +1634,8 @@ P.edit.rowHtml = function (node, label, choices, noHelp, helpText) {
         (node.line + 1) + '</span></div><div class="yf-value">' +
         P.edit.inputHtml(node, choices) + P.helpHtml(key, help) +
         (info ? '<div class="yf-meta">' + GUI.esc(P.paramMeta(info)) +
-         '</div>' : '') + '</div></div>';
+         '</div>' : '') + '<div class="yf-validation" role="alert"></div>' +
+        '</div></div>';
 };
 
 // what each file source means (labels of the source switch)
@@ -1776,6 +1876,108 @@ P.edit.switchSource = function (line, source) {
         }).catch(GUI.fail);
 };
 
+P.edit.collectionPayload = function (root) {
+    var kind = root.getAttribute('data-collection-kind');
+    var line = Number(root.getAttribute('data-collection-line'));
+    var node = P.edit.outline.nodes.filter(function (entry) {
+        return entry.line === line; })[0];
+    var info = node ? P.params[node.path.join('.')] : null;
+    var nullable = !info || !info.required;
+    if (kind === 'list') {
+        var values = Array.from(root.querySelectorAll(
+            '[data-collection-value]')).map(function (input) {
+                return input.value.trim();
+            }).filter(function (value) { return value !== ''; });
+        if (!values.length && nullable) { return null; }
+        return values;
+    }
+    var pairs = Array.from(root.querySelectorAll('.yf-dict-entry')).map(
+        function (row) {
+            return {
+                key: row.querySelector('[data-collection-key]').value.trim(),
+                value: row.querySelector(
+                    '[data-collection-value]').value.trim()
+            };
+        }).filter(function (entry) { return entry.key || entry.value; });
+    if (!pairs.length && nullable) { return null; }
+    return pairs;
+};
+
+P.edit.clearValidation = function (line, control) {
+    P.edit.validationSeq[line] = (P.edit.validationSeq[line] || 0) + 1;
+    delete P.edit.validation[line];
+    if (control) { control.classList.remove('invalid'); }
+    var holder = control ? control.closest('.yf-value') : null;
+    if (holder) {
+        holder.querySelectorAll('.yf-validation').forEach(function (message) {
+            message.textContent = '';
+        });
+    }
+};
+
+P.edit.collectionChanged = function (root) {
+    var line = Number(root.getAttribute('data-collection-line'));
+    var node = P.edit.outline.nodes.filter(function (entry) {
+        return entry.line === line; })[0];
+    if (!node) { return; }
+    var kind = root.getAttribute('data-collection-kind');
+    var payload = P.edit.collectionPayload(root);
+    if (kind === 'list') {
+        P.edit.edits[line] = {line: line, key: node.key, items: payload};
+    } else {
+        P.edit.collectionChildren(node).forEach(function (child) {
+            delete P.edit.edits[child.line];
+        });
+        P.edit.edits[line] = {line: line, key: node.key, mapping: payload};
+    }
+    P.edit.clearValidation(line, root);
+    var row = root.closest('.yf-row');
+    if (row) { row.classList.add('changed'); }
+    P.edit.updateDirty();
+};
+
+P.edit.showValidation = function (line, control, result) {
+    var message = result.valid ? '' : (result.error || 'Invalid value.');
+    if (message) { P.edit.validation[line] = message; }
+    else { delete P.edit.validation[line]; }
+    control.classList.toggle('invalid', !result.valid);
+    control.setAttribute('aria-invalid', result.valid ? 'false' : 'true');
+    var holder = control.closest('.yf-value');
+    var output = holder ? holder.querySelector('.yf-validation') : null;
+    if (output) { output.textContent = message; }
+};
+
+P.edit.validateControl = function (line, kind, value, control) {
+    var node = P.edit.outline.nodes.filter(function (entry) {
+        return entry.line === line; })[0];
+    if (!node) { return Promise.resolve(); }
+    var sequence = (P.edit.validationSeq[line] || 0) + 1;
+    P.edit.validationSeq[line] = sequence;
+    return GUI.post('api/pogos/validate_param', {
+        key: node.path.join('.'), kind: kind, value: value
+    }).then(function (result) {
+        if (P.edit.validationSeq[line] !== sequence) { return result; }
+        P.edit.showValidation(line, control, result);
+        return result;
+    }).catch(function (error) {
+        if (P.edit.validationSeq[line] !== sequence) { return; }
+        P.edit.showValidation(line, control,
+                             {valid: false, error: error.message});
+    });
+};
+
+P.edit.validateCollection = function (root) {
+    var line = Number(root.getAttribute('data-collection-line'));
+    var kind = root.getAttribute('data-collection-kind');
+    return P.edit.validateControl(line, kind,
+                                  P.edit.collectionPayload(root), root);
+};
+
+P.edit.validateScalar = function (input) {
+    var line = Number(input.getAttribute('data-line'));
+    return P.edit.validateControl(line, 'scalar', input.value, input);
+};
+
 P.edit.renderForm = function () {
     var outline = P.edit.outline;
     var holder = P.$('edit-form');
@@ -1793,6 +1995,26 @@ P.edit.renderForm = function () {
         }
         if (current) { current.rows.push(node); }
     });
+    var ranks = {GLOBAL: 0, RUN: 1};
+    var nextRank = 2;
+    (P.docs.flavours || []).forEach(function (flavour) {
+        if (flavour.name === 'GENERAL') { return; }
+        (flavour.prefixes || []).forEach(function (prefix) {
+            var namespace = prefix.split('.')[0];
+            if (ranks[namespace] === undefined) {
+                ranks[namespace] = nextRank++;
+            }
+        });
+    });
+    sections = sections.map(function (section, index) {
+        return {section: section, index: index};
+    }).sort(function (left, right) {
+        var leftRank = ranks[left.section.node.key];
+        var rightRank = ranks[right.section.node.key];
+        if (leftRank === undefined) { leftRank = nextRank + left.index; }
+        if (rightRank === undefined) { rightRank = nextRank + right.index; }
+        return leftRank - rightRank;
+    }).map(function (entry) { return entry.section; });
     var matches = function (node, key, help) {
         return !filter || (key + ' ' + P.edit.nodeValue(node) + ' ' +
                            (help || '')).toLowerCase().indexOf(filter) >= 0;
@@ -1820,6 +2042,27 @@ P.edit.renderForm = function () {
             if (!flat) { closeGroups(key); }
             var info = P.params[key];
             var help = info ? P.paramDescription(info) : node.comment;
+            // Dictionary constants edit their direct child keys as pairs.
+            if (info && info.dtype === 'dict') {
+                var dictChildren = [];
+                while (it + 1 < sec.rows.length &&
+                       sec.rows[it + 1].path.length > node.path.length &&
+                       sec.rows[it + 1].path.slice(0, node.path.length)
+                           .join('.') === key) {
+                    dictChildren.push(sec.rows[++it]);
+                }
+                var dictGroup = dictChildren.concat([node]);
+                nparams++;
+                if (changedOnly && !dictGroup.some(P.edit.isChanged)) {
+                    continue;
+                }
+                if (filter && !dictGroup.some(function (child) {
+                    return matches(child, child.path.join('.'), help);
+                })) { continue; }
+                shown++;
+                rows += P.edit.rowHtml(node);
+                continue;
+            }
             // a file constant takes its sub keys with it
             if (info && info.file) {
                 var children = [];
@@ -1914,7 +2157,73 @@ P.edit.renderForm = function () {
         var handler = function () { P.edit.fieldChanged(input); };
         input.addEventListener('input', handler);
         input.addEventListener('change', handler);
+        input.addEventListener('blur', function () {
+            P.edit.validateScalar(input);
+        });
     });
+    holder.querySelectorAll('[data-collection-line]').forEach(function (root) {
+        var inputs = function () {
+            return root.querySelectorAll('[data-collection-key], ' +
+                                         '[data-collection-value]');
+        };
+        inputs().forEach(function (input) {
+            input.addEventListener('input', function () {
+                P.edit.collectionChanged(root);
+            });
+            input.addEventListener('blur', function () {
+                P.edit.validateCollection(root);
+            });
+        });
+        var add = root.querySelector('[data-collection-add]');
+        add.onclick = function () {
+            var target = root.querySelector('.yf-entries');
+            var kind = root.getAttribute('data-collection-kind');
+            var html = kind === 'list' ? P.edit.listEntryHtml('') :
+                P.edit.dictEntryHtml({key: '', value: ''});
+            target.insertAdjacentHTML('beforeend', html);
+            var added = target.lastElementChild;
+            added.querySelectorAll('input').forEach(function (input) {
+                input.addEventListener('input', function () {
+                    P.edit.collectionChanged(root);
+                });
+                input.addEventListener('blur', function () {
+                    P.edit.validateCollection(root);
+                });
+            });
+            P.edit.bindCollectionRemove(added, root);
+            added.querySelector('input').focus();
+        };
+        root.querySelectorAll('[data-collection-remove]').forEach(function (btn) {
+            P.edit.bindCollectionRemove(btn.closest('.yf-list-entry, ' +
+                                                  '.yf-dict-entry'), root);
+        });
+    });
+};
+
+P.edit.bindCollectionRemove = function (entry, root) {
+    var button = entry.querySelector('[data-collection-remove]');
+    button.onclick = function () {
+        var target = root.querySelector('.yf-entries');
+        entry.remove();
+        if (!target.children.length) {
+            var kind = root.getAttribute('data-collection-kind');
+            target.insertAdjacentHTML('beforeend', kind === 'list' ?
+                P.edit.listEntryHtml('') : P.edit.dictEntryHtml(
+                    {key: '', value: ''}));
+            P.edit.bindCollectionRemove(target.lastElementChild, root);
+            target.lastElementChild.querySelectorAll('input').forEach(
+                function (input) {
+                    input.addEventListener('input', function () {
+                        P.edit.collectionChanged(root);
+                    });
+                    input.addEventListener('blur', function () {
+                        P.edit.validateCollection(root);
+                    });
+                });
+        }
+        P.edit.collectionChanged(root);
+        P.edit.validateCollection(root);
+    };
 };
 
 P.edit.updateNav = function () {
@@ -1967,6 +2276,7 @@ P.edit.updateNav = function () {
 
 P.edit.fieldChanged = function (input) {
     var line = Number(input.getAttribute('data-line'));
+    P.edit.clearValidation(line, input);
     var node = P.edit.outline.nodes.filter(function (n) {
         return n.line === line; })[0];
     if (!node) { return; }
@@ -2288,6 +2598,10 @@ P.edit.save = function () {
     if (!P.edit.path) { return; }
     if (!P.edit.mode || P.edit.mode === 'new') {
         GUI.toast('Choose Edit original or Save a copy before saving', 'bad');
+        return;
+    }
+    if (Object.keys(P.edit.validation).length) {
+        GUI.toast('Fix the highlighted invalid value(s) before saving', 'bad');
         return;
     }
     var target = P.edit.target;
@@ -4542,12 +4856,17 @@ P.plotsHome.rows = function () {
         var r = row(st.project || P.plotsHome.NONE);
         r.streams += 1;
         r.figures += st.count;
+        (st.flavours || []).forEach(function (flavour) {
+            if (r.modules.indexOf(flavour) < 0) { r.modules.push(flavour); }
+        });
         later(r, st.newest || st.started);
     });
     ((P.plots.data || {}).projects || []).forEach(function (proj) {
         var r = row(proj.name);
         r.disk = proj.count;
-        r.modules = proj.modules.map(function (m) { return m.name; });
+        proj.modules.forEach(function (m) {
+            if (r.modules.indexOf(m.name) < 0) { r.modules.push(m.name); }
+        });
         proj.modules.forEach(function (m) {
             m.dirs.forEach(function (d) {
                 d.images.forEach(function (img) { later(r, img.mtime); });
@@ -4596,6 +4915,7 @@ P.plotsHome.render = function () {
     rows.forEach(function (row) { flavours = flavours.concat(row.modules); });
     P.fillSelectFilter(flavour, flavours,
                        P.plotsHome.filters.flavours || '');
+    P.plotsHome.filters.flavours = flavour.value;
     var filter = P.$('plots-home-filter').value.trim().toLowerCase();
     var shown = rows.filter(function (r) {
         return !filter || P.plotsHome.label(r.name).toLowerCase()
@@ -4618,7 +4938,8 @@ P.plotsHome.render = function () {
     P.plotsHome.key = key;
     if (shown.length === 0) {
         holder.innerHTML = '<div class="pm-empty muted">' + (rows.length ?
-            'No project name matches.' : 'No plots yet - they appear here ' +
+            'No project rows match the filters.' : 'No plots yet - they appear ' +
+            'here ' +
             'while POGOS runs (streamed figures for runs started from the ' +
             'Run tab).') + '</div>';
         return;
@@ -4672,6 +4993,24 @@ P.stream.init = function () {
         if (this.checked) { P.stream.refresh(); }
     };
     P.$('plots-home-filter').oninput = P.debounce(P.plotsHome.render, 150);
+    document.querySelectorAll('[data-plots-sort]').forEach(function (button) {
+        button.onclick = function () {
+            var key = button.getAttribute('data-plots-sort');
+            P.plotsHome.sort = P.cycleTableSort(P.plotsHome.sort, key);
+            P.plotsHome.key = null;
+            P.plotsHome.render();
+        };
+    });
+    document.querySelectorAll('[data-plots-filter]').forEach(function (input) {
+        var update = function () {
+            var key = input.getAttribute('data-plots-filter');
+            P.plotsHome.filters[key] = input.value;
+            P.plotsHome.key = null;
+            P.plotsHome.render();
+        };
+        input.addEventListener(input.tagName === 'SELECT' ? 'change' :
+                               'input', P.debounce(update, 100));
+    });
     GUI.onTab('plots', function () {
         if (P.stream.active()) { P.stream.refresh(); }
         else if (P.plotsHome.active()) { P.plotsHome.refresh(); }
@@ -5201,6 +5540,7 @@ P.plots.render = function () {
    ========================================================================== */
 P.files = {root: null, rootLabel: '', project: null, dir: null, data: null,
            projects: null, checked: {}, sort: {key: 'name', asc: true},
+           projectSort: {key: null, asc: true}, projectFilters: {},
            stats: {}, view: 'home', downloads: null, dlChecked: {},
            dlSort: {key: 'downloaded', asc: false}};
 
@@ -5211,6 +5551,22 @@ P.files.init = function () {
         if (P.files.view === 'downloads') { P.files.renderDownloads(); }
         else { P.files.renderProjects(); }
     }, 120);
+    document.querySelectorAll('[data-project-sort]').forEach(function (button) {
+        button.onclick = function () {
+            var key = button.getAttribute('data-project-sort');
+            P.files.projectSort = P.cycleTableSort(P.files.projectSort, key);
+            P.files.renderProjects();
+        };
+    });
+    document.querySelectorAll('[data-project-filter]').forEach(function (input) {
+        var update = function () {
+            var key = input.getAttribute('data-project-filter');
+            P.files.projectFilters[key] = input.value;
+            P.files.renderProjects();
+        };
+        input.addEventListener(input.tagName === 'SELECT' ? 'change' :
+                               'input', P.debounce(update, 100));
+    });
     document.querySelectorAll('#tab-files th[data-sort]').forEach(function (th) {
         th.onclick = function () {
             var key = th.getAttribute('data-sort');
@@ -5347,6 +5703,39 @@ P.files.statsText = function (stats) {
         GUI.fmtBytes(stats.size) : '...';
 };
 
+P.files.projectFilterValue = function (project, key) {
+    if (key === 'name') { return project.name; }
+    if (key === 'flavours') { return project.modules; }
+    if (key === 'yamls') { return project.yamls.map(GUI.basename); }
+    if (key === 'size') {
+        var stats = P.files.stats[project.name];
+        return stats ? stats.nfiles + ' ' + GUI.fmtBytes(stats.size) : '';
+    }
+    if (key === 'modified') { return GUI.fmtTime(project.mtime); }
+    return '';
+};
+
+P.files.projectSortValue = function (project, key) {
+    if (key === 'size') {
+        var stats = P.files.stats[project.name];
+        return stats ? stats.size : -1;
+    }
+    if (key === 'modified') { return project.mtime || 0; }
+    if (key === 'flavours') { return project.modules.join(' '); }
+    if (key === 'yamls') { return project.yamls.join(' '); }
+    return project.name;
+};
+
+P.files.resetProjectsTable = function () {
+    P.files.projectSort = {key: null, asc: true};
+    P.files.projectFilters = {};
+    P.$('pm-filter').value = '';
+    document.querySelectorAll('[data-project-filter]').forEach(function (el) {
+        el.value = '';
+    });
+    P.files.renderProjects();
+};
+
 P.files.renderProjects = function () {
     // one row per project (sizes are counted in the background)
     var data = P.files.projects;
@@ -5358,15 +5747,30 @@ P.files.renderProjects = function () {
         P.$('pm-count').textContent = '';
         return;
     }
+    var flavour = P.$('pm-project-filter-flavours');
+    var flavours = [];
+    data.projects.forEach(function (project) {
+        flavours = flavours.concat(project.modules);
+    });
+    P.fillSelectFilter(flavour, flavours,
+                       P.files.projectFilters.flavours || '');
+    P.files.projectFilters.flavours = flavour.value;
     var filter = P.$('pm-filter').value.trim().toLowerCase();
     var shown = data.projects.filter(function (proj) {
         return !filter || proj.name.toLowerCase().indexOf(filter) >= 0;
     });
-    P.$('pm-count').textContent = (filter ? shown.length + ' of ' : '') +
+    shown = P.filteredTableRows(shown, P.files.projectFilters,
+                                P.files.projectFilterValue);
+    shown = P.sortTableRows(shown, P.files.projectSort,
+                            P.files.projectSortValue);
+    var filtered = filter || Object.keys(P.files.projectFilters).some(
+        function (key) { return P.files.projectFilters[key]; });
+    P.$('pm-count').textContent = (filtered ? shown.length + ' of ' : '') +
         data.projects.length + ' project(s)';
+    P.updateSortHeads('[data-project-sort]', P.files.projectSort);
     if (shown.length === 0) {
-        holder.innerHTML = '<div class="pm-empty muted">No project name ' +
-            'matches "' + GUI.esc(filter) + '".</div>';
+        holder.innerHTML = '<div class="pm-empty muted">No project rows ' +
+            'match the filters.</div>';
         return;
     }
     holder.innerHTML = shown.map(function (proj) {
@@ -5402,9 +5806,14 @@ P.files.renderProjects = function () {
         };
     });
     var todo = shown.filter(function (p) { return !P.files.stats[p.name]; });
+    var rerenderAfterStats = P.files.projectSort.key === 'size' &&
+        todo.length > 0;
     var next = function () {
         var proj = todo.shift();
-        if (!proj) { return; }
+        if (!proj) {
+            if (rerenderAfterStats) { P.files.renderProjects(); }
+            return;
+        }
         GUI.get('api/pogos/project_stats', {name: proj.name})
             .then(function (stats) {
                 P.files.stats[proj.name] = stats;

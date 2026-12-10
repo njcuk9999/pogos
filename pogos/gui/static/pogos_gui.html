@@ -1013,9 +1013,22 @@ flavour (step). Click a plot to view it full size with its description
 (plots on disk are kept)">Clear all streams...</button>
 </div>
 <div class="section-card pm-list-card">
-<div class="pm-list-head plots-home-row"><span>Project</span>
-<span>Flavours</span><span class="num">Streamed runs</span>
-<span class="num">On disk</span><span>Latest</span><span></span></div>
+<div class="pm-list-head plots-home-row">
+<span><button class="pm-sort" data-plots-sort="name" data-sort-key="name">Project<span class="pm-sort-mark"></span></button></span>
+<span><button class="pm-sort" data-plots-sort="flavours" data-sort-key="flavours">Flavours<span class="pm-sort-mark"></span></button></span>
+<span class="num"><button class="pm-sort" data-plots-sort="streams" data-sort-key="streams">Streamed runs<span class="pm-sort-mark"></span></button></span>
+<span class="num"><button class="pm-sort" data-plots-sort="disk" data-sort-key="disk">On disk<span class="pm-sort-mark"></span></button></span>
+<span><button class="pm-sort" data-plots-sort="latest" data-sort-key="latest">Latest<span class="pm-sort-mark"></span></button></span>
+<span></span>
+</div>
+<div class="pm-filter-row plots-home-row">
+<input data-plots-filter="name" type="search" placeholder="Project" aria-label="Filter plots by project">
+<select id="plots-home-filter-flavours" data-plots-filter="flavours" aria-label="Filter plots by flavour"><option value="">All</option></select>
+<input data-plots-filter="streams" type="search" placeholder="Runs" aria-label="Filter streamed run count">
+<input data-plots-filter="disk" type="search" placeholder="Files" aria-label="Filter on-disk plot count">
+<input data-plots-filter="latest" type="search" placeholder="Latest" aria-label="Filter latest plot date">
+<button class="small" onclick="P.plotsHome.resetTable()">Reset</button>
+</div>
 <div id="plots-home-list" class="pm-list"></div>
 </div>
 </div>
@@ -1173,9 +1186,22 @@ plot streams - only browse here to clean up.</div>
 </div>
 </div>
 <div id="pm-projects" class="section-card pm-list-card" style="display:none">
-<div class="pm-list-head"><span>Project</span><span>Flavours</span>
-<span>Used by yaml(s)</span><span class="num">Size</span>
-<span>Modified</span><span></span></div>
+<div class="pm-list-head">
+<span><button class="pm-sort" data-project-sort="name" data-sort-key="name">Project<span class="pm-sort-mark"></span></button></span>
+<span><button class="pm-sort" data-project-sort="flavours" data-sort-key="flavours">Flavours<span class="pm-sort-mark"></span></button></span>
+<span><button class="pm-sort" data-project-sort="yamls" data-sort-key="yamls">Used by yaml(s)<span class="pm-sort-mark"></span></button></span>
+<span class="num"><button class="pm-sort" data-project-sort="size" data-sort-key="size">Size<span class="pm-sort-mark"></span></button></span>
+<span><button class="pm-sort" data-project-sort="modified" data-sort-key="modified">Modified<span class="pm-sort-mark"></span></button></span>
+<span></span>
+</div>
+<div class="pm-filter-row">
+<input data-project-filter="name" type="search" placeholder="Project" aria-label="Filter projects by name">
+<select id="pm-project-filter-flavours" data-project-filter="flavours" aria-label="Filter projects by flavour"><option value="">All</option></select>
+<input data-project-filter="yamls" type="search" placeholder="Yaml" aria-label="Filter projects by yaml name">
+<input data-project-filter="size" type="search" placeholder="Size" aria-label="Filter project size">
+<input data-project-filter="modified" type="search" placeholder="Modified" aria-label="Filter project modification date">
+<button class="small" onclick="P.files.resetProjectsTable()">Reset</button>
+</div>
 <div id="pm-list" class="pm-list"></div>
 </div>
 <div id="pm-browser" class="section-card" style="display:none">

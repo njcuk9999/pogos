@@ -96,8 +96,8 @@ NAMELESS_CDict.add('NSEG', value=None, dtype=int, source=__NAME__,
                                'auto-detect (reduce all segments).')
 
 # Optional explicit segment list (auto-detected if None)
-NAMELESS_CDict.add('SEGS', value=None, dtype=list, source=__NAME__,
-                   user=True, active=True, group=cgroup,
+NAMELESS_CDict.add('SEGS', value=None, dtype=list, dtypei=str,
+                   source=__NAME__, user=True, active=True, group=cgroup,
                    description="List of segments to analyse e.g. "
                                "['001', '002', '003']. Leave as None to "
                                "auto-detect all segments.")
@@ -195,7 +195,8 @@ NAMELESS_CDict.add_group(cgroup, description='NAMELESS preparatory step '
                          source=__NAME__, user=True, active=True)
 
 NAMELESS_CDict.add('wlc_pixs', value=[[1250, 1750], [40, 70]], dtype=list,
-                   source=__NAME__, user=True, active=True, group=cgroup,
+                   dtypei=list, source=__NAME__, user=True, active=True,
+                   group=cgroup,
                    description='Pixels used to compute the rough white light '
                                'curve [[xmin, xmax], [ymin, ymax]]')
 NAMELESS_CDict.add('trace_method', value='CCF', dtype=str,
@@ -248,11 +249,13 @@ NAMELESS_CDict.add('interp_bp', value='linear', dtype=str,
                    description='Interpolation method to correct bad pixels')
 # Background subtraction (shape [[xmin, xmax], [ymin, ymax]])
 NAMELESS_CDict.add('inds1_bg', value=[[500, 675], [210, -5]], dtype=list,
-                   source=__NAME__, user=True, active=True, group=cgroup,
+                   dtypei=list, source=__NAME__, user=True, active=True,
+                   group=cgroup,
                    description='Pixels used to compute the background scaling '
                                'for the left portion of the detector')
 NAMELESS_CDict.add('inds2_bg', value=[[725, 900], [230, -5]], dtype=list,
-                   source=__NAME__, user=True, active=True, group=cgroup,
+                   dtypei=list, source=__NAME__, user=True, active=True,
+                   group=cgroup,
                    description='Pixels used to compute the background scaling '
                                'for the right portion of the detector')
 NAMELESS_CDict.add('bg_quant', value=0.05, dtype=float, source=__NAME__,
@@ -261,7 +264,8 @@ NAMELESS_CDict.add('bg_quant', value=0.05, dtype=float, source=__NAME__,
                                'distribution used to compute the scaling value')
 # Cosmic ray correction
 NAMELESS_CDict.add('wlc_pixs', value=[[1250, 1750], [40, 70]], dtype=list,
-                   source=__NAME__, user=True, active=True, group=cgroup,
+                   dtypei=list, source=__NAME__, user=True, active=True,
+                   group=cgroup,
                    description='Pixels used to compute the rough white light '
                                'curve [[xmin, xmax], [ymin, ymax]]')
 NAMELESS_CDict.add('nsig_CR', value=4, dtype=int, source=__NAME__, user=True,
@@ -281,8 +285,8 @@ NAMELESS_CDict.add('ap_1f', value=20, dtype=int, source=__NAME__, user=True,
                    active=True, group=cgroup,
                    description='Size of the aperture RADIUS used to compute the '
                                '1/f values')
-NAMELESS_CDict.add('median_ints', value=[0, 200], dtype=list, source=__NAME__,
-                   user=True, active=True, group=cgroup,
+NAMELESS_CDict.add('median_ints', value=[0, 200], dtype=list, dtypei=int,
+                   source=__NAME__, user=True, active=True, group=cgroup,
                    description='Range of integrations used to compute the '
                                'median columns [int_min, int_max]')
 NAMELESS_CDict.add('plotting', value=True, dtype=bool, source=__NAME__,

@@ -47,8 +47,10 @@ from aperocore.gui import files as gui_files
 from aperocore.gui import procs as gui_procs
 from aperocore.gui import slurm as gui_slurm
 from aperocore.gui import webapp
+from aperocore.gui import yaml_outline
 
 from pogos.core import base as pogos_base
+from pogos.core import definitions
 from pogos.core import progress as pogos_progress
 from pogos.gui import commands
 from pogos.gui import downloads as gui_downloads
@@ -357,6 +359,8 @@ class PogosGuiApp(webapp.GuiApp):
         get('/api/pogos/demo_counts', self.api_demo_counts)
         get('/api/pogos/yaml_files', self.api_yaml_files)
         get('/api/pogos/param_info', self.api_param_info)
+        post('/api/pogos/validate_param', self.api_validate_param)
+        post('/api/pogos/yaml_order', self.api_yaml_order)
         get('/api/pogos/algorithms', self.api_algorithms)
         post('/api/pogos/project_name', self.api_project_name)
         post('/api/pogos/preview', self.api_preview)
@@ -1049,10 +1053,20 @@ class PogosGuiApp(webapp.GuiApp):
                 except (OSError, ValueError):
                     meta = dict()
                 index = os.path.join(folder, 'index.jsonl')
-                count, newest = 0, None
+                count, newest, flavours = 0, None, set()
                 if os.path.exists(index):
                     with open(index) as ifile:
-                        count = sum(1 for _ in ifile)
+                        for line in ifile:
+                            count += 1
+                            try:
+                                entry = json.loads(line)
+                            except (TypeError, ValueError):
+                                continue
+                            step = entry.get('step')
+                            flavour = step.get('flavour') if isinstance(
+                                step, dict) else None
+                            if flavour:
+                                flavours.add(str(flavour))
                     newest = os.path.getmtime(index)
                 # older streams did not record their project: ask the yaml
                 project = meta.get('project')
@@ -1062,7 +1076,7 @@ class PogosGuiApp(webapp.GuiApp):
                 streams.append(dict(name=name, count=count, newest=newest,
                                     yaml=meta.get('yaml'),
                                     started=meta.get('started'),
-                                    kind=meta.get('kind'),
+                                    kind=meta.get('kind'), flavours=sorted(flavours),
                                     project=str(project) if project
                                     else None))
         return webapp.Response.json(dict(streams=streams))
@@ -1528,6 +1542,20 @@ class PogosGuiApp(webapp.GuiApp):
                     return webapp.Response.error(result['error'])
                 self.param_info = result
             return webapp.Response.json(self.param_info)
+
+    def api_validate_param(self, request: webapp.Request) -> webapp.Response:
+        """POST a form value and validate it with its CDict constant."""
+        key = str(request.arg('key', '') or '')
+        kind = str(request.arg('kind', 'scalar') or 'scalar')
+        result = probe.validate_param(key, request.arg('value', None), kind)
+        return webapp.Response.json(result)
+
+    def api_yaml_order(self, request: webapp.Request) -> webapp.Response:
+        """Order top-level YAML sections to the POGOS reduction workflow."""
+        text = str(request.arg('text', '') or '')
+        keys = ['GLOBAL', 'RUN'] + list(definitions.parameter_namespaces())
+        ordered = yaml_outline.order_top_level(text, keys)
+        return webapp.Response.json(dict(text=ordered))
 
     def api_algorithms(self, request: webapp.Request) -> webapp.Response:
         """

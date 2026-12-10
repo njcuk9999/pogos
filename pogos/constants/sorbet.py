@@ -106,8 +106,8 @@ SORBET_CDict.addc('INPUT_FILE', value='white_light_curve.fits', dtype=str,
                   const_class=custom_const_classes.FileObjectConst,
                   path_key='WLCA.INPUT_PATH',
                   example='white_light_curve.fits')
-# Keep identifiers uncoerced so runtime validation can reject bools/floats.
-SORBET_CDict.add('TRACES', value=None, dtype=list,
+# Runtime validation additionally rejects bools, non-positive values, and duplicates.
+SORBET_CDict.add('TRACES', value=None, dtype=list, dtypei=int,
                 source=__NAME__, user=True, active=True, group=cgroup,
                 description='Trace identifiers to fit independently from '
                             'WLCA.INPUT_FILE; use None for one unlabelled curve.',
@@ -332,7 +332,7 @@ SORBET_CDict.add('INPUT_PATH', value=f'slca{os.sep}inputs',
                              '{GLOBAL.DATA_PATH}/projects/{GLOBAL.PROJECT_NAME}/sorbet/.')
 # Input data file
 SORBET_CDict.addc('INPUT_FILE', value=['spectroscopy_light_curves.fits'],
-                  dtype=list, source=__NAME__,
+                  dtype=list, dtypei=str, source=__NAME__,
                   user=True, active=True, group=cgroup,
                   description='The spectroscopic light curve file(s) to '
                               'fit (one per trace, see TRACES). When an '
@@ -343,7 +343,7 @@ SORBET_CDict.addc('INPUT_FILE', value=['spectroscopy_light_curves.fits'],
                   path_key='SLCA.INPUT_PATH',
                   example='[spectroscopy_light_curves.fits]')
 # Pair explicit traces with files; None keeps one unnumbered input product.
-SORBET_CDict.add('TRACES', value=None, dtype=list,
+SORBET_CDict.add('TRACES', value=None, dtype=list, dtypei=int,
                 source=__NAME__, user=True, active=True, group=cgroup,
                 description='Trace identifiers paired with SLCA input files; '
                             'use None for one unlabelled product.',

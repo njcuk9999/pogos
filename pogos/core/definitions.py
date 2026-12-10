@@ -229,6 +229,20 @@ def steps_for_level(level: ReductionLevel) -> Tuple[RedStep, ...]:
     return tuple(step for step in RED_STEPS if step.level == level)
 
 
+def parameter_namespaces() -> Tuple[str, ...]:
+    """Return constant top-level namespaces in reduction-step order."""
+    namespaces = []
+    for step in RED_STEPS:
+        prefixes = step.sub_prefixes + step.shared_prefixes
+        if not prefixes and not step.name.startswith(('PRE_', 'EXT_', 'POST_')):
+            prefixes = (step.parameter_prefix,)
+        for prefix in prefixes:
+            namespace = prefix.split('.')[0]
+            if namespace not in namespaces:
+                namespaces.append(namespace)
+    return tuple(namespaces)
+
+
 def mode_choices() -> Dict[str, Tuple[InstMode, ...]]:
     """Return visible instrument-mode choices grouped by instrument."""
     choices = {}

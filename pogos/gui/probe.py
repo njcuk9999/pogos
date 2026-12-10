@@ -30,7 +30,9 @@ import argparse
 import json
 import os
 import sys
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
+
+import yaml
 
 # =============================================================================
 # Define variables
@@ -41,6 +43,7 @@ RESULT_PREFIX = 'POGOS_GUI_RESULT: '
 # version error text (as pogos_reset)
 VERR = ('The POGOS version of the {0} is not compatible with the current '
         'version of the code ({1}).')
+_VALIDATION_CONSTANTS: Optional[Dict[str, Any]] = None
 
 
 # =============================================================================
@@ -505,6 +508,9 @@ def _const_info(const: Any) -> Dict[str, Any]:
     dtype = getattr(const, 'dtype', None)
     dtype = dtype.__name__ if isinstance(dtype, type) else (
         None if dtype is None else str(dtype))
+    dtypei = getattr(const, 'dtypei', None)
+    dtypei = dtypei.__name__ if isinstance(dtypei, type) else (
+        None if dtypei is None else str(dtypei))
     options = getattr(const, 'options', None)
     filespec = _file_spec(const) if kind == 'FileObjectConst' else None
     # the default as the yaml writer writes it (custom classes may write
@@ -522,11 +528,122 @@ def _const_info(const: Any) -> Dict[str, Any]:
                 short=description, kind=kind,
                 file=kind == 'FileObjectConst',
                 required=bool(getattr(const, 'not_none', False)),
-                dtype=dtype, default=default,
-                yaml=_jsonable(yaml_default),
+                dtype=dtype, dtypei=dtypei,
+                minimum=_jsonable(getattr(const, 'minimum', None)),
+                maximum=_jsonable(getattr(const, 'maximum', None)),
+                length=getattr(const, 'length', None),
+                default=default, yaml=_jsonable(yaml_default),
                 options=None if options is None else [str(opt)
                                                       for opt in options],
                 user=bool(getattr(const, 'user', False)))
+
+
+def _validation_constants() -> Dict[str, Any]:
+    """Return cached full-key constant instances used by GUI validation."""
+    global _VALIDATION_CONSTANTS
+    if _VALIDATION_CONSTANTS is not None:
+        return _VALIDATION_CONSTANTS
+    from pogos.constants.constants import CDict
+    from pogos.core import startup
+    instances = dict(CDict.storage)
+    for namespace, cdict in startup.initial_setup().items():
+        for key, const in cdict.storage.items():
+            instances['{0}.{1}'.format(namespace, key)] = const
+    _VALIDATION_CONSTANTS = instances
+    return instances
+
+
+def _parse_editor_value(value: Any, kind: str) -> Any:
+    """Parse one scalar, list, or key/value-editor payload as YAML."""
+    if kind == 'list':
+        if value is None:
+            return None
+        if not isinstance(value, list):
+            raise ValueError('List value must be a list of entries.')
+        return [yaml.safe_load(str(item)) for item in value]
+    if kind == 'dict':
+        if value is None:
+            return None
+        if not isinstance(value, list):
+            raise ValueError('Dictionary value must be a list of pairs.')
+        result = dict()
+        for entry in value:
+            pair_key = str(entry.get('key', '')).strip()
+            if not pair_key:
+                raise ValueError('Dictionary keys cannot be empty.')
+            if pair_key in result:
+                raise ValueError('Duplicate dictionary key: {0}'.format(
+                    pair_key))
+            result[pair_key] = yaml.safe_load(str(entry.get('value', '')))
+        return result
+    return yaml.safe_load(str(value))
+
+
+def _has_exact_type(value: Any, dtype: Any) -> bool:
+    """Return whether a parsed value preserves a required CDict type."""
+    if value is None:
+        return True
+    if dtype is int:
+        return isinstance(value, int) and not isinstance(value, bool)
+    if dtype is float:
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if dtype is str:
+        return isinstance(value, str)
+    if dtype is bool:
+        return isinstance(value, bool)
+    if dtype is list:
+        return isinstance(value, list)
+    if dtype is dict:
+        return isinstance(value, dict)
+    return True
+
+
+def validate_param(key: str, value: Any, kind: str = 'scalar') -> Dict[str, Any]:
+    """Validate an editor value using the declared POGOS constant."""
+    const = _validation_constants().get(key)
+    if const is None:
+        return dict(valid=True, value=value)
+    try:
+        parsed = _parse_editor_value(value, kind)
+        dtype = getattr(const, 'dtype', None)
+        if parsed is None and not getattr(const, 'not_none', False):
+            return dict(valid=True, value=parsed)
+        if parsed is None:
+            raise ValueError('A value is required.')
+        if not _has_exact_type(parsed, dtype):
+            raise ValueError('Expected {0}, got {1}.'.format(
+                getattr(dtype, '__name__', dtype), type(parsed).__name__))
+        if dtype is list:
+            length = getattr(const, 'length', None)
+            if length is not None and len(parsed) != length:
+                raise ValueError('Expected exactly {0} value(s).'.format(
+                    length))
+            dtypei = getattr(const, 'dtypei', None)
+            if dtypei is not None and any(
+                    not _has_exact_type(item, dtypei) for item in parsed):
+                raise ValueError('Every value must be {0}.'.format(
+                    getattr(dtypei, '__name__', dtypei)))
+        if dtype is dict and getattr(const, 'dtypei', None) is not None:
+            dtypei = getattr(const, 'dtypei', None)
+            if any(not _has_exact_type(item, dtypei)
+                   for item in parsed.values()):
+                raise ValueError('Every value must be {0}.'.format(
+                    getattr(dtypei, '__name__', dtypei)))
+        bounded = (parsed if dtype is list else
+                   list(parsed.values()) if dtype is dict else [parsed])
+        minimum = getattr(const, 'minimum', None)
+        maximum = getattr(const, 'maximum', None)
+        for item in bounded:
+            if not isinstance(item, (int, float)) or isinstance(item, bool):
+                continue
+            if minimum is not None and item < minimum:
+                raise ValueError('Value must be at least {0}.'.format(minimum))
+            if maximum is not None and item > maximum:
+                raise ValueError('Value must be at most {0}.'.format(maximum))
+        valid_value = const.validate(parsed, source='pogos_gui')
+        return dict(valid=True, value=valid_value)
+    except Exception as error:
+        return dict(valid=False, error=str(error))
 
 
 def probe_params() -> Dict[str, Any]:

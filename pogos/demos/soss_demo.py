@@ -305,15 +305,6 @@ class SossTrappist1bDemo(demos.PogoDemo):
         self.cdict.set('DESCRIPTION', group=cgroup, source=__NAME__,
                        value=self.description)
 
-        # =====================================================================
-        # Definition of inputs related to plots
-        # =====================================================================
-        cgroup = 'SORBET.PLOTS'
-
-        # File formats written for SORBET figures
-        self.cdict.set('FIGURE_TYPES', group=cgroup, source=__NAME__,
-                       value=['png'])
-
     def sorbet_wlca(self):
         # =====================================================================
         # Switches to turn large parts of the code on/off

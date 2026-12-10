@@ -36,7 +36,9 @@ from pogos.core import definitions  # noqa: E402
 from pogos.gui import app as gui_app  # noqa: E402
 from pogos.gui import commands  # noqa: E402
 from pogos.gui import layout  # noqa: E402
+from pogos.gui import probe  # noqa: E402
 from aperocore.gui import webapp  # noqa: E402
+from aperocore.gui import yaml_outline  # noqa: E402
 
 # a minimal POGOS yaml
 YAML = """#####################
@@ -104,6 +106,13 @@ def test_setup_choices_match_prompt_numbers() -> None:
             range(1, len(defs) + 1))
     with pytest.raises(commands.CommandError):
         commands.find_mode('JWST.NIRISS.AMI')
+
+
+def test_constant_namespace_order_matches_red_steps() -> None:
+    """Generated config sections follow reduction levels and step order."""
+    assert definitions.parameter_namespaces() == (
+        'TSOVORE', 'NAMELESS', 'EUREKA', 'STD_JWST', 'SOSSISSE',
+        'MIRIAM', 'SORBET')
 
 
 def test_setup_command(tmp_path: Path, monkeypatch) -> None:
@@ -245,6 +254,64 @@ def test_apply_show_plots(monkeypatch) -> None:
     assert params['SORBET.PLOTS.SHOW'] and len(logged) == 2
 
 
+def test_yaml_top_sections_follow_workflow_order() -> None:
+    """GUI YAML ordering preserves comments and known section order."""
+    text = ('# header\nSORBET:\n  X: 1\nGLOBAL:\n  Y: 2\n'
+            'TSOVORE:\n  Z: 3\n')
+    keys = ['GLOBAL', 'RUN'] + list(definitions.parameter_namespaces())
+    ordered = yaml_outline.order_top_level(text, keys)
+    assert list(yaml.safe_load(ordered)) == ['GLOBAL', 'TSOVORE', 'SORBET']
+    assert ordered.startswith('# header\n')
+    assert yaml_outline.order_top_level(ordered, keys) == ordered
+
+
+def test_clear_collection_writes_null() -> None:
+    """Cleared optional lists and mappings serialize as YAML null."""
+    text = 'LIST:\n  - 1\n  - 2\nMAP:\n  key: value\n'
+    nodes = yaml_outline.outline(text)['nodes']
+    lines = {node['key']: node['line'] for node in nodes}
+    edits = [dict(line=lines['LIST'], key='LIST', items=None),
+             dict(line=lines['MAP'], key='MAP', mapping=None)]
+    result = yaml_outline.apply_edits(text, edits)
+    assert result['errors'] == []
+    assert yaml.safe_load(result['text']) == {'LIST': None, 'MAP': None}
+
+
+def test_editor_constant_validation(monkeypatch) -> None:
+    """Editor blur validation uses CDict element, length and bound rules."""
+    class Constant:
+        def __init__(self, dtype, dtypei=None, length=None, minimum=None,
+                     maximum=None, not_none=False):
+            self.dtype = dtype
+            self.dtypei = dtypei
+            self.length = length
+            self.minimum = minimum
+            self.maximum = maximum
+            self.not_none = not_none
+
+        def validate(self, value, source=None):
+            return value
+
+    monkeypatch.setattr(probe, '_VALIDATION_CONSTANTS', {
+        'DOMAIN': Constant(list, float, length=2),
+        'REQUIRED_DOMAIN': Constant(list, float, length=2, not_none=True),
+        'INTEGER': Constant(int),
+        'FRACTION': Constant(float, minimum=0, maximum=1),
+        'DQ': Constant(list, int, minimum=0),
+    })
+    result = probe.validate_param('DOMAIN', ['1.2', '1.6'], 'list')
+    assert result == dict(valid=True, value=[1.2, 1.6])
+    assert probe.validate_param('DOMAIN', None, 'list') == dict(
+        valid=True, value=None)
+    assert not probe.validate_param(
+        'REQUIRED_DOMAIN', None, 'list')['valid']
+    assert not probe.validate_param('DOMAIN', ['1.2'], 'list')['valid']
+    assert probe.validate_param('DQ', ['null', '2'], 'list')['valid']
+    assert not probe.validate_param('INTEGER', '1.5')['valid']
+    assert not probe.validate_param('FRACTION', '1.1')['valid']
+    assert not probe.validate_param('DQ', ['-1'], 'list')['valid']
+
+
 def test_param_descriptions_fit_gui_contract() -> None:
     """Loaded constants expose concise controls and expanded documentation."""
     command = [sys.executable, '-m', 'pogos.gui.probe', 'params']
@@ -258,6 +325,11 @@ def test_param_descriptions_fit_gui_contract() -> None:
         assert info['description'].strip(), key
         assert len(info['description']) <= 256, key
         assert info['long_description'].strip(), key
+        if info['dtype'] == 'list' and not key.startswith('EUREKA.'):
+            assert info['dtypei'], key
+    wlc = params['SOSSISSE.GENERAL.WLC_DOMAIN']
+    assert (wlc['dtype'], wlc['dtypei'], wlc['length']) == (
+        'list', 'float', 2)
     file_info = params['SOSSISSE.GENERAL.FILES']
     assert 'How to set' not in file_info['description']
     assert 'How to set' in file_info['long_description']
@@ -333,6 +405,23 @@ def test_yaml_filter_overlay_is_shared() -> None:
     assert all(control in script for control in
                ['yaml-filter-instrument', 'yaml-filter-mode',
                 'yaml-filter-object', 'yaml-filter-query'])
+
+
+def test_plot_and_project_tables_sort_and_filter_columns() -> None:
+    """Plot and project grids expose sortable, filterable data columns."""
+    static = Path(gui_app.__file__).parent / 'static'
+    html = (static / 'pogos_gui.html').read_text()
+    script = (static / 'pogos_gui.js').read_text()
+    assert html.count('data-plots-sort=') == 5
+    assert html.count('data-plots-filter=') == 5
+    assert html.count('data-project-sort=') == 5
+    assert html.count('data-project-filter=') == 5
+    assert 'id="plots-home-filter-flavours"' in html
+    assert 'id="pm-project-filter-flavours"' in html
+    assert 'P.plotsHome.resetTable()' in html
+    assert 'P.files.resetProjectsTable()' in html
+    assert "{key: null, asc: true}" in script
+    assert 'P.cycleTableSort' in script
 
 
 def test_reduction_flavours_share_level_colours() -> None:
@@ -580,13 +669,15 @@ def test_app_streams_project_and_remove(pogos_path: Path) -> None:
     root = Path(app._stream_root())
     for name in ['run1', 'run2', 'run3']:
         (root / name).mkdir(parents=True)
-    lines = [dict(file='0001.png'), dict(file='0002.png'),
+    lines = [dict(file='0001.png', step=dict(flavour='SOSSISSE')),
+             dict(file='0002.png', step=dict(flavour='SORBET.SLCA')),
              dict(file=None, error='x')]
     (root / 'run1' / 'index.jsonl').write_text(
         ''.join(json.dumps(line) + '\n' for line in lines))
     response = app.handle(_request('GET', '/api/pogos/streams'))
     streams = {st['name']: st for st in json.loads(response.body)['streams']}
     assert streams['run1']['count'] == 3
+    assert streams['run1']['flavours'] == ['SORBET.SLCA', 'SOSSISSE']
     assert streams['run1']['project'] is None
     # the project comes from the stream yaml (Plots tab rows)
     yaml_file = pogos_path / 'p.yaml'

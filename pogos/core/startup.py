@@ -768,6 +768,11 @@ def initial_setup():
 
     # add any additional external ones
     const_list.update(pogos_base.EXTERNAL_CONST)
+    ordered_names = definitions.parameter_namespaces()
+    all_names = list(ordered_names) + [name for name in const_list
+                                       if name not in ordered_names]
+    const_list = {name: const_list[name] for name in all_names
+                  if name in const_list}
 
     sossisse_config = copy.deepcopy(const_list['SOSSISSE'])
     project_constant = sossisse_config.get('INPUTS.PROJECT_NAME')
