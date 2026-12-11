@@ -227,7 +227,7 @@ class SossTrappist1bDemo(demos.PogoDemo):
         self.cdict.set('APPLY_DQ_FLAGS', group=cgroup, source=__NAME__,
                        value=True)
         self.cdict.set('DQ_METHOD', group=cgroup, source=__NAME__,
-                       value='across timeseries')
+                       value='across_timeseries')
         self.cdict.set('DQ_THRESHOLD', group=cgroup, source=__NAME__,
                        value=0.3)
 
